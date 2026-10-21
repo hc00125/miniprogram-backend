@@ -1,0 +1,31 @@
+{% load static %}<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>客服登录 · 偷吃电竞</title>
+  <link rel="stylesheet" href="{% static 'staff_console/console.css' %}?v=ui-distill-20261020-1">
+</head>
+<body class="login-page">
+  <main class="login-shell">
+    <section class="login-context" aria-label="客服工作空间">
+      <div class="brand">偷吃电竞 <span>客服工作台</span></div>
+    </section>
+    <section class="login-card" aria-labelledby="login-title">
+      <h1 id="login-title">客服登录</h1>
+      <p class="muted">请使用管理员开通的个人客服账号。不开放自行注册，请勿共享密码。</p>
+      {% if form.errors %}<div class="error" role="alert">{{ form.non_field_errors }}{% for field in form %}{{ field.errors }}{% endfor %}登录未通过，请核对账号、密码及工作台资格。</div>{% endif %}
+      {% if error %}<div class="error" role="alert">{{ error }}</div>{% endif %}
+      <form method="post" action="/staff/login/">
+        {% csrf_token %}<input type="hidden" name="next" value="/staff/">
+        <label for="login-username">个人客服账号</label>
+        <input id="login-username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus maxlength="150">
+        <label for="login-password">密码</label>
+        <input id="login-password" name="password" type="password" autocomplete="current-password" required>
+        <button class="primary full" type="submit">登录工作台</button>
+      </form>
+      <p class="hint login-security">忘记密码或账号停用？联系有账号管理权限的管理员重置。</p>
+    </section>
+  </main>
+</body>
+</html>
