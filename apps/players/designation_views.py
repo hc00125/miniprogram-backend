@@ -2,8 +2,9 @@ from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.response import Response
 
-from apps.common.permissions import IsApprovedPlayer, current_player
+from apps.common.permissions import IsPlayerHistory, IsApprovedPlayer, current_player
 from apps.orders.designations import accept_designation, decline_designation, expire_due_designations
+from apps.orders.listing_eligibility import reservation_retry
 from apps.orders.discipline import discipline_block_reason
 from apps.orders.models import Order, OrderDesignation
 from apps.orders.replacements import (
@@ -25,12 +26,14 @@ def django_operator(user):
 def invitations(request):
     player = current_player(request.user)
     expire_due_designations()
+    from django.db.models import Q
     rows = (
         OrderDesignation.objects
+        .filter(Q(order__status__in=[Order.STATUS_WAITING, Order.STATUS_IN_PROGRESS]) |
+                (Q(order__status=Order.STATUS_READY_TO_START,order__source='staff') & ~Q(order__staff_custom_snapshot={})))
         .filter(
             player=player,
             status=OrderDesignation.STATUS_PENDING,
-            order__status__in=[Order.STATUS_WAITING, Order.STATUS_IN_PROGRESS],
             order__order_type=Order.ORDER_TYPE_NORMAL,
         )
         .select_related('order__package', 'order__addon')
@@ -85,7 +88,11 @@ def accept(request, order_no):
     if is_replacement:
         order = accept_replacement_designation(order_no, player, django_operator(request.user))
     else:
-        order = accept_designation(order_no, player, django_operator(request.user))
+        with reservation_retry():
+            order = accept_designation(order_no, player, django_operator(request.user))
+    if order.source == Order.SOURCE_STAFF and order.status == Order.STATUS_CANCELLED:
+        return Response({'detail':'邀请已结束，订单已取消；线下退款待客服人工处理',
+                         'order_no':order.order_no,'status':order.status},status=409)
     return Response({
         'message': '已接受补位邀请' if is_replacement else '已接受指定邀请',
         'order_no': order.order_no,
@@ -94,7 +101,7 @@ def accept(request, order_no):
 
 
 @api_view(['POST'])
-@permission_classes([IsApprovedPlayer])
+@permission_classes([IsPlayerHistory])
 def decline(request, order_no):
     player = current_player(request.user)
     order = Order.objects.filter(order_no=order_no).first()

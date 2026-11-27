@@ -223,6 +223,15 @@ def create_package_if_missing(group, name, **kwargs):
     return Package.objects.create(group=group, name=name, **defaults)
 
 
+class CommissionHelpMixin:
+    """Display-only notice; never alter model metadata or Admin save/locks."""
+    def formfield_for_dbfield(self, db_field, request, **kwargs):
+        field = super().formfield_for_dbfield(db_field, request, **kwargs)
+        if field is not None and db_field.name == 'commission_rate':
+            field.help_text = (field.help_text or '') + ' 仅影响新订单，旧订单不会自动重算。'
+        return field
+
+
 class PackageAdminForm(forms.ModelForm):
     class Meta:
         model = Package
@@ -257,11 +266,11 @@ class PackageImageInline(admin.TabularInline):
         return render_image(package_image_url(obj), width=96, height=72)
 
 
-class PackageSpecInline(admin.TabularInline):
+class PackageSpecInline(CommissionHelpMixin, admin.TabularInline):
     model = PackageSpec
     extra = 1
     fields = [
-        'name', 'short_name', 'display_name', 'price', 'original_price',
+        'name', 'short_name', 'display_name', 'price', 'commission_rate', 'required_player_type', 'original_price',
         'description', 'guarantee_amount', 'sort_order', 'is_active',
     ]
     ordering = ['sort_order', 'id']
@@ -409,11 +418,11 @@ class PackageGroupAdmin(admin.ModelAdmin):
 
 
 @admin.register(Package)
-class PackageAdmin(admin.ModelAdmin):
+class PackageAdmin(CommissionHelpMixin, admin.ModelAdmin):
     form = PackageAdminForm
     list_display = [
         'id', 'cover_thumb', 'config_status', 'name', 'product_type', 'selling_mode', 'owner_player', 'group',
-        'package_family', 'player_count', 'base_price', 'active_spec_count', 'image_summary',
+        'package_family', 'player_count', 'base_price', 'commission_rate', 'active_spec_count', 'image_summary',
         'sort_order', 'is_active', 'is_custom', 'sold_count', 'created_at',
     ]
     list_filter = ['group', 'package_family', 'product_type', 'selling_mode', 'is_active', 'is_custom']
@@ -471,7 +480,7 @@ class PackageAdmin(admin.ModelAdmin):
             'description': '保存商品后，这里会显示前端读取到的主图、价格、图片数量、规格数量和配置问题。',
         }),
         ('常用配置', {
-            'fields': ['name', 'product_type', 'selling_mode', 'owner_player', 'group', 'package_family', 'player_count', 'base_price', 'original_price', 'description'],
+            'fields': ['name', 'product_type', 'selling_mode', 'owner_player', 'group', 'package_family', 'player_count', 'base_price', 'commission_rate', 'original_price', 'description'],
             'description': '陪玩师专属商品：选择销售方式“陪玩师专属商品”和所属陪玩师，人数固定为 1；装备套餐维护在下方规格中，并为每个规格绑定微信虚拟商品。',
         }),
         ('旧图片 URL 字段（兼容旧数据，通常不用填）', {
@@ -726,14 +735,14 @@ class PackageImageAdmin(admin.ModelAdmin):
 
 
 @admin.register(PackageSpec)
-class PackageSpecAdmin(admin.ModelAdmin):
+class PackageSpecAdmin(CommissionHelpMixin, admin.ModelAdmin):
     list_display = [
-        'id', 'package', 'name', 'short_name', 'display_name', 'price',
+        'id', 'package', 'name', 'short_name', 'display_name', 'price', 'commission_rate',
         'original_price', 'guarantee_amount', 'sort_order', 'is_active', 'created_at',
     ]
     list_filter = ['package', 'is_active']
     search_fields = ['name', 'display_name', 'short_name', 'package__name']
-    list_editable = ['price', 'original_price', 'guarantee_amount', 'sort_order', 'is_active']
+    list_editable = ['price', 'commission_rate', 'original_price', 'guarantee_amount', 'sort_order', 'is_active']
     list_select_related = ['package']
     ordering = ['package__sort_order', 'sort_order', 'id']
     list_per_page = 50

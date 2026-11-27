@@ -29,11 +29,11 @@ def check_operator(actor):
         raise PermissionDenied('无客服派单权限')
 
 
-def customer_reference(ref, actor, create=False):
+def customer_reference(ref, actor, create=False, *, no_key=False):
     kind, number = ref.split(':')
     number = int(number)
     if kind == 'customer':
-        qs = Customer.objects.select_for_update() if create else Customer.objects
+        qs = Customer.objects.select_for_update(no_key=no_key) if create else Customer.objects
         customer = qs.filter(pk=number).first()
         if not customer:
             raise ValidationError({'detail': '客户不存在，请重新选择'})
@@ -46,7 +46,7 @@ def customer_reference(ref, actor, create=False):
     ensure_account_operational(profile.user)
     if not create:
         return profile
-    get_user_model().objects.select_for_update().get(pk=number)
+    get_user_model().objects.select_for_update(no_key=no_key).get(pk=number)
     customer, _ = Customer.objects.get_or_create(user=profile.user,
         defaults={'nickname': profile.nickname or f'用户{number}', 'created_by': actor})
     return customer
@@ -64,6 +64,10 @@ def order_payload(data):
 
 
 def quote(data, actor):
+    return _quote(data, actor)[0]
+
+
+def _quote(data, actor):
     check_operator(actor)
     customer_reference(data['customer_ref'], actor)
     from apps.orders.checkout import quote_order
@@ -71,9 +75,14 @@ def quote(data, actor):
     amount = Decimal(q['total_amount_yuan'])
     if amount <= 0 or amount > Decimal('9999999999.99'):
         raise ValidationError({'detail': '商品价格不可用，请联系管理员核对'})
-    return {'total_amount_yuan': format(amount, '.2f'), 'required_players': q['required_players'],
-            'hours': data['hours'], 'quote_version': digest({'catalog': q['quote_version'],
-                'customer_ref': data['customer_ref'], 'game_id': data.get('game_id', ''), 'boss_note': data.get('boss_note', '')})}
+    from .commission_preview import catalog_preview
+    display, sources = catalog_preview(data, amount, q['required_players'])
+    version = {'catalog': q['quote_version'], 'customer_ref': data['customer_ref'],
+        'game_id': data.get('game_id', ''), 'boss_note': data.get('boss_note', '')}
+    if sources:
+        version.update(purchase=display, commission_sources=sources)
+    return dict(display, total_amount_yuan=format(amount, '.2f'), required_players=q['required_players'],
+        hours=data['hours'], quote_version=digest(version)), sources
 
 
 @transaction.atomic
@@ -93,14 +102,17 @@ def create_dispatch(data, actor):
     Package.objects.select_for_update().get(pk=data['package_id'])
     if data.get('spec_id'):
         list(PackageSpec.objects.select_for_update().filter(pk=data['spec_id']))
-    q = quote(data, actor)
+    q, sources = _quote(data, actor)
     if q['quote_version'] != data['quote_version']:
-        conflict('商品价格或派单内容已变化，请重新核价和确认收款')
+        conflict('商品价格、抽成或派单内容已变化，请重新核价确认；请勿重复收款')
     from apps.orders.duration_services import create_order
+    from .commission_preview import created_purchase_matches
     payload = order_payload(data)
     payload['boss_wechat'] = f'customer:{customer.pk}'
     order = create_order(payload, user=customer.user, skip_content_security=True,
         source_context={'source': Order.SOURCE_STAFF, 'customer': customer, 'created_by': actor})
+    if not created_purchase_matches(order, q, sources):
+        conflict('报价与订单购买来源或抽成快照不一致，已阻止派单，请联系管理员')
     if money(order.total_amount) != money(q['total_amount_yuan']):
         conflict('报价与订单金额不一致，已阻止派单，请联系管理员')
     order.paid = True

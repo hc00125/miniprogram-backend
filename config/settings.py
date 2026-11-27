@@ -52,8 +52,16 @@ PLAYER_SERVICE_LISTING_AUTO_APPROVE = env_bool('PLAYER_SERVICE_LISTING_AUTO_APPR
 
 DISPATCH_REQUIRE_HTTPS = env_bool('DISPATCH_REQUIRE_HTTPS', 'true')
 
+# Independent staff workspace; deployment activation requires separate approval.
+STAFF_CONSOLE_ENABLED = env_bool('STAFF_CONSOLE_ENABLED', 'false')
+STAFF_CONSOLE_REQUIRE_HTTPS = env_bool('STAFF_CONSOLE_REQUIRE_HTTPS', 'true')
+STAFF_CONSOLE_PRIVATE_ROOT = os.environ.get('STAFF_CONSOLE_PRIVATE_ROOT', '/var/lib/touchi/staff-evidence')
+STAFF_CONSOLE_SESSION_AGE_SECONDS = max(300, env_int('STAFF_CONSOLE_SESSION_AGE_SECONDS', '28800'))
+
 INSTALLED_APPS = [
     'apps.dispatch',
+    'apps.staff_console',
+    'apps.staff_finance',
     'django.contrib.admin',
     'django.contrib.auth',
     'django.contrib.contenttypes',
@@ -95,6 +103,7 @@ MIDDLEWARE = [
     'apps.dispatch.middleware.ConsoleCookieSecurity',
     'apps.common.maintenance.MaintenanceModeMiddleware',
     'django.middleware.security.SecurityMiddleware',
+    'apps.staff_console.middleware.StaffConsoleSecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',

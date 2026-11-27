@@ -15,6 +15,8 @@ from .serializers import PlayerApplicationCreateSerializer, PlayerApplicationSer
 @permission_classes([IsAuthenticated])
 def apply(request):
     """提交陪玩师申请，并优先处理当前账号已有的申请/陪玩状态。"""
+    from apps.accounts.player_eligibility import ensure_can_apply
+    ensure_can_apply(request.user)
     profile = getattr(request.user, 'client_profile', None)
     player = getattr(request.user, 'player_profile', None)
 
@@ -22,7 +24,7 @@ def apply(request):
     if (
         player and player.status == Player.STATUS_APPROVED
     ) or (
-        profile and profile.player_status == ClientProfile.PLAYER_STATUS_APPROVED
+        profile and profile.player_status == ClientProfile.PLAYER_STATUS_APPROVED and not profile.player_removal_review_after
     ):
         return Response(
             {

@@ -2,7 +2,7 @@ from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.response import Response
 
-from apps.common.permissions import IsApprovedPlayer, current_player
+from apps.common.permissions import IsPlayerHistory, IsApprovedPlayer, current_player
 from apps.orders.models import Order
 from apps.orders.payment_deadlines import expire_due_unpaid_order, payment_deadline_payload
 from apps.orders.replacements import replacement_payload
@@ -10,7 +10,7 @@ from apps.orders.serializers import PlayerOrderDetailSerializer
 
 
 @api_view(['GET'])
-@permission_classes([IsApprovedPlayer])
+@permission_classes([IsPlayerHistory])
 def order_detail(request, order_no):
     """Return player order detail with payment and replacement state."""
     player = current_player(request.user)
@@ -45,7 +45,7 @@ def order_detail(request, order_no):
                 .first()
             )
 
-    data = PlayerOrderDetailSerializer(order).data
+    data = PlayerOrderDetailSerializer(order, context={'player':player}).data
     data.update(payment_deadline_payload(order))
     data['replacement'] = replacement_payload(order)
     data['cancel_reason'] = order.cancel_reason or ''

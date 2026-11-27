@@ -19,6 +19,12 @@ def get_commission_rate(order, order_player=None):
         override = None
     if override is not None:
         return qmoney(override.commission_rate)
+    if order.commission_policy == 'product-spec-v1':
+        from .commission_policy import revenue_sources, common_rate
+        sources = revenue_sources(order)
+        if sources and common_rate(sources) is None:
+            return None  # no scalar tariff: individual purchased components below
+        return qmoney(order_player.commission_rate_snapshot if order_player is not None and order_player.commission_rate_snapshot is not None else (order.commission_rate_snapshot if order.commission_rate_snapshot is not None else 25))
     if order.commission_policy == 'standard25-mini16-v1':
         # Missing new-style roster snapshot is conservative: never infer a past level.
         return qmoney(order_player.commission_rate_snapshot if order_player is not None and order_player.commission_rate_snapshot is not None else 25)
@@ -61,6 +67,10 @@ def create_order_earnings(order, completed_at=None):
     if order.status != Order.STATUS_COMPLETED or not order.paid:
         return []
 
+    if order.staff_roster_changes.exists():
+        from .staff_settlements import create_staff_order_earnings
+        return create_staff_order_earnings(order, completed_at)
+
     order_players = list(order.order_players.select_related('player').order_by('id'))
     if not order_players:
         raise ValidationError({'detail': '订单没有陪玩阵容，不能生成工资'})
@@ -89,13 +99,23 @@ def create_order_earnings(order, completed_at=None):
 
         rate = get_commission_rate(order, order_player)
         gross = qmoney(gross_amounts[index])
-        commission = qmoney(gross * rate / Decimal('100'))
+        from .commission_policy import revenue_sources, commission_for_sources, common_rate
+        sources = revenue_sources(order) if order.commission_policy == 'product-spec-v1' else []
+        components = []
+        if sources and common_rate(sources) is None and not OrderCommissionOverride.objects.filter(order=order).exists():
+            commission, components = commission_for_sources(gross, sources)
+            # Existing single-row earning schema reports a derived effective ratio,
+            # like staff multi-segment earnings. It is NEVER used to price fees.
+            rate = qmoney(commission * 100 / gross) if gross else ZERO
+        else:
+            commission = qmoney(gross * rate / Decimal('100'))
         net = qmoney(gross - commission)
         earning = PlayerEarning.objects.create(
             order=order,
             player=order_player.player,
             gross_amount=gross,
             commission_rate=rate,
+            source_snapshot={'purchase_components': components} if components else {},
             commission_amount=commission,
             net_amount=net,
             status=PlayerEarning.STATUS_PENDING,
@@ -208,6 +228,8 @@ def release_due_earnings(now=None, player=None, limit=500):
 @transaction.atomic
 def recalculate_pending_order_earnings(order, operator=None):
     order = Order.objects.select_for_update().get(pk=order.pk)
+    if order.staff_roster_changes.exists():
+        raise ValidationError({'detail': '换人订单已保存各段抽成快照，不能重新均分或覆盖历史段'})
     earnings = list(
         PlayerEarning.objects
         .select_for_update()
@@ -235,10 +257,17 @@ def recalculate_pending_order_earnings(order, operator=None):
     gross_amounts = split_money(total_yugan, len(earnings))
 
     for index, earning in enumerate(earnings):
-        if order.commission_policy == 'standard25-mini16-v1':
+        if order.commission_policy in ('standard25-mini16-v1', 'product-spec-v1'):
             rate = get_commission_rate(order, order.order_players.filter(player_id=earning.player_id).first())
         gross = qmoney(gross_amounts[index])
-        commission = qmoney(gross * rate / Decimal('100'))
+        from .commission_policy import revenue_sources, commission_for_sources, common_rate
+        sources = revenue_sources(order) if order.commission_policy == 'product-spec-v1' else []
+        components = []
+        if sources and common_rate(sources) is None and not OrderCommissionOverride.objects.filter(order=order).exists():
+            commission, components = commission_for_sources(gross, sources)
+            rate = qmoney(commission * 100 / gross) if gross else ZERO
+        else:
+            commission = qmoney(gross * rate / Decimal('100'))
         net = qmoney(gross - commission)
         delta = qmoney(net - earning.net_amount)
         if delta:
@@ -260,10 +289,12 @@ def recalculate_pending_order_earnings(order, operator=None):
             )
         earning.gross_amount = gross
         earning.commission_rate = rate
+        if sources:
+            earning.source_snapshot = {'purchase_components': components} if components else {}
         earning.commission_amount = commission
         earning.net_amount = net
         earning.save(update_fields=[
-            'gross_amount', 'commission_rate', 'commission_amount', 'net_amount', 'updated_at',
+            'gross_amount', 'commission_rate', 'commission_amount', 'net_amount', 'source_snapshot', 'updated_at',
         ])
     return earnings
 

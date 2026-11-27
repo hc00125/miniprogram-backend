@@ -9,6 +9,13 @@ from .models import Customer
 
 
 def console_access(user):
+    # Staff identity overrides legacy grants; revoke access on every request.
+    from django.apps import apps
+    if apps.is_installed('apps.staff_console') and user.is_authenticated:
+        from apps.staff_console.models import StaffAccount
+        from apps.staff_console.permissions import has_permission
+        if StaffAccount.objects.filter(user_id=user.pk).exists():
+            return has_permission(user, 'dispatch.use_console')
     return bool(user.is_authenticated and user.is_active and user.has_perm('dispatch.use_console'))
 
 
@@ -122,6 +129,8 @@ def order_data(order, detail=False):
         'created_by': order.created_by.get_username() if order.created_by_id else '历史记录',
         'created_at': order.created_at, 'required_players': order.required_players,
         'players': [op.player.name for op in order.order_players.all()]}
+    from .order_search import boss_identity
+    result.update(boss_identity(order))
     if detail:
         from .models import DispatchReceipt
         receipt = DispatchReceipt.objects.filter(order=order).first()
@@ -133,18 +142,29 @@ def order_data(order, detail=False):
         result.update(game_id=order.game_id or '', boss_note=order.boss_note or '',
             receipt_note=receipt.receipt_note if receipt else '',
             logs=list(order.status_logs.order_by('-id').values('reason', 'created_at')[:30]))
+        if order.source == 'staff' and (order.fulfillment_mode == 'targeted' or order.staff_custom_snapshot):
+            from .models import TargetedDispatch, OfflineRefund
+            from .targeted_refunds import block_reason, refund_data
+            targeted = TargetedDispatch.objects.filter(order=order).first()
+            refund = OfflineRefund.objects.filter(order=order).first()
+            blocked = block_reason(order)
+            result.update(fulfillment_mode=order.fulfillment_mode, target_player=order.target_player_name_snapshot,
+                listing_id=targeted.listing_id if targeted else None,
+                can_cancel_targeted=not bool(blocked), targeted_cancel_block_reason=blocked,
+                offline_refund=refund_data(refund) if refund else None,
+                offline_refund_status=refund.status if refund else None)
+    from apps.orders.custom_read import order_fields
+    result.update(order_fields(order))
     return result
 
 
 def order_query():
     from apps.orders.models import Order
-    return Order.objects.select_related('customer', 'created_by', 'package', 'boss_user__client_profile').prefetch_related('order_players__player')
+    return Order.objects.select_related('customer__user__client_profile', 'created_by', 'package', 'boss_user__client_profile').prefetch_related('order_players__player')
 
 
 def order_list(request):
     from django.core.paginator import Paginator
-    from django.db.models import Q
-    from apps.orders.models import Order
     qs = order_query().order_by('-created_at', '-id')
     source = request.GET.get('source', 'staff')
     if source in ('staff', 'self', 'legacy'):
@@ -154,9 +174,8 @@ def order_list(request):
         qs = qs.filter(status=state)
     if request.GET.get('mine') == '1':
         qs = qs.filter(created_by=request.user)
-    text = request.GET.get('q', '').strip()[:100]
-    if text:
-        qs = qs.filter(Q(order_no__icontains=text) | Q(customer__nickname__icontains=text) | Q(boss_user__client_profile__nickname__icontains=text))
+    from .order_search import filter_orders
+    qs = filter_orders(qs, request.GET)
     page = Paginator(qs, 25).get_page(request.GET.get('page', '1'))
     return JsonResponse({'results': [order_data(o) for o in page], 'page': page.number,
         'pages': page.paginator.num_pages, 'count': page.paginator.count})

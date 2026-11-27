@@ -14,6 +14,7 @@ from apps.payments.virtualpay import (
 )
 
 from .coin_balance_service import pay_order_with_coin_aware_balance
+from .order_spend import RefundSyncPreflightError
 from .diamonds import DIAMONDS_PER_YUAN, format_diamonds, qyuan
 from .models import ALLOWED_RECHARGE_AMOUNTS, ClientWallet, ClientWalletLedger, RechargeOrder, RechargeProduct
 from .serializers import BalancePaymentCreateSerializer, RechargeCreateSerializer
@@ -258,6 +259,8 @@ def pay_balance_create(request):
             code=serializer.validated_data.get('code') or '',
             user_ip=_request_ip(request),
         )
+    except RefundSyncPreflightError as exc:
+        return Response(exc.data, status=exc.status_code)
     except (VirtualPaymentConfigurationError, VirtualPaymentAPIError, VirtualPaymentError) as exc:
         return virtual_payment_error_response(exc)
     except APIException:

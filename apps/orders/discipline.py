@@ -91,8 +91,9 @@ def cancellation_preview(order, relation, player, now=None):
 
 
 def discipline_block_reason(player, now=None):
-    if player.is_archived:
-        return '该陪玩已离开，不能接收新业务'
+    from apps.accounts.player_eligibility import player_is_eligible
+    if not player_is_eligible(player):
+        return '陪玩资格已移除或尚未重新审核'
     now = now or timezone.now()
     discipline = PlayerDiscipline.objects.filter(player=player).first()
     if discipline and discipline.suspended_until and discipline.suspended_until > now:

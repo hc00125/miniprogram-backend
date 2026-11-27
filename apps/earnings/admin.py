@@ -234,7 +234,7 @@ class WithdrawalAllocationInline(admin.TabularInline):
 @admin.register(Withdrawal)
 class WithdrawalAdmin(admin.ModelAdmin):
     list_display = [
-        'withdrawal_no', 'player', 'amount', 'status', 'payment_method',
+        'withdrawal_no', 'player', 'amount', 'completion_status', 'payment_method',
         'account_name', 'transfer_no', 'created_at', 'paid_at',
     ]
     list_filter = ['status', 'payment_method', 'created_at']
@@ -244,18 +244,22 @@ class WithdrawalAdmin(admin.ModelAdmin):
         'allocations__earning__order__boss_user__client_profile__nickname',
     ]
     readonly_fields = [
-        'withdrawal_no', 'player', 'wallet', 'amount', 'status', 'payment_method',
+        'withdrawal_no', 'player', 'wallet', 'amount', 'completion_status', 'payment_method',
         'account_name', 'account_no', 'request_note', 'reviewed_by', 'reviewed_at',
         'paid_by', 'paid_at', 'created_at', 'updated_at',
     ]
     fields = [
-        'withdrawal_no', 'player', 'wallet', 'amount', 'status', 'payment_method',
+        'withdrawal_no', 'player', 'wallet', 'amount', 'completion_status', 'payment_method',
         'account_name', 'account_no', 'request_note', 'transfer_no', 'proof_url',
         'admin_note', 'reject_reason', 'reviewed_by', 'reviewed_at', 'paid_by',
         'paid_at', 'created_at', 'updated_at',
     ]
     inlines = [WithdrawalAllocationInline]
     actions = ['approve_selected', 'mark_paid_selected', 'reject_selected', 'mark_failed_selected']
+
+    @admin.display(description='状态', ordering='status')
+    def completion_status(self, obj):
+        return obj.get_status_display()
 
     @admin.action(description='审核通过，进入待打款')
     def approve_selected(self, request, queryset):

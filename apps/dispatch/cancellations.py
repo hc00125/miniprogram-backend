@@ -16,15 +16,21 @@ OFFLINE_REFUND_NOTICE = '仅取消派单，不退钻石；线下退款未确认�
 
 
 def cancellation_block_reason(order):
+    if order.staff_custom_snapshot:
+        from .targeted_refunds import block_reason
+        return block_reason(order)
     if order.source != Order.SOURCE_STAFF:
         return '只有客服代派订单可在此取消，老板自助订单请走原取消/退款流程。'
     if order.status == Order.STATUS_CANCELLED:
         return '订单已取消。' + OFFLINE_REFUND_NOTICE
-    if (order.status not in {Order.STATUS_WAITING, Order.STATUS_READY_TO_START}
+    if order.status != Order.STATUS_IN_PROGRESS and (
+            order.status not in {Order.STATUS_WAITING, Order.STATUS_READY_TO_START}
             or order.start_time or order.timer_started_at or order.end_time
             or order.duration_minutes or order.paused_duration or order.is_paused
             or order.order_players.filter(status='已完成').exists()):
-        return '仅支持未开打的待接单/待开打订单；已开打或已完成请联系管理员核实服务与结算。'
+        return '仅支持待接单、待开打或进行中的订单；其他状态请联系管理员核实。'
+    if order.status == Order.STATUS_IN_PROGRESS and not order.timer_started_at:
+        return '缺少可信开打计时，请联系管理员核实。'
     if (order.order_type != Order.ORDER_TYPE_NORMAL or order.parent_order_id
             or order.fulfillment_mode != Order.FULFILLMENT_MODE_PUBLIC
             or order.renewal_orders.exists()):
@@ -52,6 +58,10 @@ def cancel_dispatch(order_no, data, actor):
     reason = data.get('reason')
     if not isinstance(reason, str) or not 1 <= len(reason.strip()) <= 200:
         raise ValidationError({'reason': '请填写1至200字的取消原因'})
+    if order.staff_custom_snapshot:
+        from .targeted_refunds import cancel_offline_targeted
+        cancel_offline_targeted(order,reason,actor)
+        return order
     # A retry is a read of the original terminal result, not a new cancellation.
     if order.status == Order.STATUS_CANCELLED:
         return order
@@ -60,14 +70,19 @@ def cancel_dispatch(order_no, data, actor):
         conflict(blocked)
     now = timezone.now()
     previous_status = order.status
+    # Lock the current roster before closing service segments or changing status.
+    relations = list(OrderPlayer.objects.select_for_update().filter(order=order)
+                     .exclude(status=ORDER_PLAYER_CANCELLED_STATUS).order_by('pk'))
+    timer_fields = []
+    if previous_status == Order.STATUS_IN_PROGRESS:
+        from .inservice_cancel import stop_inservice
+        timer_fields = stop_inservice(order, relations, now, actor)
     order.status = Order.STATUS_CANCELLED
     order.cancel_reason = reason.strip()
     order.canceled_at = now
-    order.save(update_fields=['status', 'cancel_reason', 'canceled_at'])
+    order.save(update_fields=['status', 'cancel_reason', 'canceled_at'] + timer_fields)
 
     # Retain lineup and entry history; stop deadlines, without a player penalty.
-    relations = list(OrderPlayer.objects.select_for_update().filter(order=order)
-                     .exclude(status=ORDER_PLAYER_CANCELLED_STATUS).order_by('pk'))
     if relations:
         OrderPlayer.objects.filter(pk__in=[row.pk for row in relations]).update(
             status=ORDER_PLAYER_CANCELLED_STATUS, room_join_deadline=None)

@@ -18,7 +18,7 @@ from apps.common.content_security import (
 )
 from apps.common.media_security import register_media_check
 from apps.common.models import MediaContentSecurityCheck
-from apps.common.permissions import IsApprovedPlayer, current_player
+from apps.common.permissions import IsPlayerHistory, IsApprovedPlayer, current_player
 from apps.orders.models import Order
 from apps.orders.serializers import OrderKookRoomSerializer
 
@@ -126,7 +126,7 @@ def application_audio_security_status(request):
 
 
 @api_view(['POST'])
-@permission_classes([IsApprovedPlayer])
+@permission_classes([IsPlayerHistory])
 def set_kook_room(request, order_no):
     player = current_player(request.user)
     order = Order.objects.filter(order_no=order_no).first()

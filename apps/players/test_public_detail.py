@@ -112,10 +112,10 @@ class PublicDetailTests(TestCase):
     def test_archive_semantics_when_schema_present(self):
         if not any(f.name == 'is_archived' for f in Player._meta.fields):
             self.skipTest('Production has no archive schema')
-        from apps.players.archive import archive_players
-        actor = User.objects.create_user(username='detail-archive-actor')
-        archive_players([self.player.pk], actor=actor, reason='isolated detail contract test')
+        self.player.is_archived = True
+        self.player.archived_name = '已离开测试'
+        self.player.save()
         data = self.get_detail().json()
         self.assertTrue(data['is_archived'])
-        self.assertEqual(data['name'], self.player.name)
+        self.assertEqual(data['name'], '已离开测试')
         self.assertFalse(data['can_be_designated'])

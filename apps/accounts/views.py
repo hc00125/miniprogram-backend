@@ -1,16 +1,21 @@
 import json
 import uuid
+import warnings
+from io import BytesIO
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.files.storage import default_storage
+from django.core.files.uploadedfile import SimpleUploadedFile
+from PIL import Image, ImageOps, UnidentifiedImageError
 from django.db import IntegrityError, transaction
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.decorators import parser_classes
 from rest_framework.parsers import FormParser, MultiPartParser
+from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework_simplejwt.tokens import RefreshToken
@@ -204,6 +209,31 @@ def bind_phone_number(request):
     })
 
 
+def _normalize_avatar(file_obj):
+    """Review and publish one bounded JPEG, never the unreviewed original."""
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter('error', Image.DecompressionBombWarning)
+            with Image.open(file_obj) as original:
+                image = ImageOps.exif_transpose(original)
+                image.thumbnail((640, 640), Image.Resampling.LANCZOS)
+                if image.mode in ('RGBA', 'LA') or 'transparency' in image.info:
+                    rgba = image.convert('RGBA')
+                    image = Image.new('RGB', rgba.size, 'white')
+                    image.paste(rgba, mask=rgba.getchannel('A'))
+                else:
+                    image = image.convert('RGB')
+                output = BytesIO()
+                image.save(output, format='JPEG', quality=85)
+    except (UnidentifiedImageError, OSError, ValueError, SyntaxError,
+            Image.DecompressionBombError, Image.DecompressionBombWarning) as exc:
+        raise ValidationError({'detail': '头像图片无法读取，请更换有效图片'}) from exc
+    data = output.getvalue()
+    if not data or len(data) >= 1024 * 1024:
+        raise ValidationError({'detail': '头像图片处理失败，请更换图片'})
+    return SimpleUploadedFile('avatar.jpg', data, content_type='image/jpeg')
+
+
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 @parser_classes([MultiPartParser, FormParser])
@@ -223,7 +253,8 @@ def avatar(request):
     if file_obj.size > 5 * 1024 * 1024:
         return Response({'detail': '头像文件不能超过 5MB'}, status=status.HTTP_400_BAD_REQUEST)
 
-    # 先审核、后落盘、后公开。违规图片永远不会成为公开头像。
+    # 缩小压缩后先审核，再保存同一份字节；不公开未经审核的原图。
+    file_obj = _normalize_avatar(file_obj)
     ensure_image_safe(file_obj, openid=profile_obj.openid)
 
     extension = {

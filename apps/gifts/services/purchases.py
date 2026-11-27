@@ -59,12 +59,16 @@ def profile_for(user):
     return profile
 
 
-def recipient_for(user, recipient_id, p):
+def recipient_for(user, recipient_id, p, *, confirmed_delivery=False):
     from apps.players.models import Player
-    player = Player.objects.filter(pk=recipient_id, is_archived=False, status='approved', is_publicly_visible=True,
-                                   user__is_active=True).select_related('user').first()
+    candidates = Player.objects.filter(pk=recipient_id, user__is_active=True).select_related('user')
+    if confirmed_delivery and ClientProfile.objects.filter(user__player_profile__pk=recipient_id, player_removal_review_after__isnull=False).exists():
+        player = candidates.first()  # Trusted pre-existing payment must finish its frozen ledger.
+    else:
+        player = candidates.filter(status='approved', is_publicly_visible=True).first()
     allowed = p.get('recipient_ids')
-    if not player or player.user_id == user.pk or (allowed is not None and player.pk not in allowed):
+    from apps.accounts.player_eligibility import player_is_eligible
+    if not player or (not confirmed_delivery and not player_is_eligible(player)) or player.user_id == user.pk or (allowed is not None and player.pk not in allowed):
         spend.fail('RECIPIENT_INELIGIBLE')
     profile_for(player.user)
     return player

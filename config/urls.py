@@ -23,6 +23,7 @@ urlpatterns = [
     path('api/rankings/', rankings, name='rankings'),
     path('api/announcements/', announcements, name='announcements'),
     path('dispatch/', include('apps.dispatch.urls')),
+    path('staff/', include('apps.staff_console.urls')),
     path('api/client/history-claims/', client_claims),
     path('admin/daily-billing/', admin.site.admin_view(daily_billing_view), name='admin_daily_billing'),
     path('admin/', admin.site.urls),

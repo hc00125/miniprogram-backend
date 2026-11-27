@@ -176,6 +176,7 @@ class RechargeOrder(models.Model):
 
 
 class ClientWalletLedger(models.Model):
+    TYPE_FISH_DIAMOND_EXCHANGE = 'fish_diamond_exchange'
     TYPE_RECHARGE = 'recharge'
     TYPE_ORDER_PAYMENT = 'order_payment'
     TYPE_REFUND_IN = 'refund_in'
@@ -199,6 +200,7 @@ class ClientWalletLedger(models.Model):
     TYPE_SHARED_SPEND = 'shared_spend'
 
     ENTRY_TYPE_CHOICES = [
+        (TYPE_FISH_DIAMOND_EXCHANGE, '鱼干兑换钻石'),
         (TYPE_SHARED_SPEND, '礼物/订单加价消费'),
         (TYPE_RECHARGE, '充值'),
         (TYPE_ORDER_PAYMENT, '订单支付'),

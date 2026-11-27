@@ -1,0 +1,18 @@
+<section id="panel-player-removals" class="panel" hidden>
+<h1>移除 / 恢复陪玩</h1><p>独立权限：未获明确授权不可使用。以客户资料ID / 用户ID / 精确昵称查询，含没有陪玩档案的账号。此入口不是全平台封号。</p>
+<form id="removal-search"><label>客户资料ID、用户ID或精确昵称<input id="removal-query" maxlength="100" autocomplete="off" required></label><button>查找账号</button></form>
+<div id="removal-results" role="status" aria-live="polite"></div>
+<form id="removal-form" data-operation-form><fieldset>
+<h2>已选择的准确账号（最多30人）</h2><div id="removal-selected"></div>
+<label>处置<select id="removal-action"><option value="remove">移除陪玩资格</option><option value="restore">解除所选账号当前的移除决定</option></select></label>
+<label>原因<textarea id="removal-reason" maxlength="2000" required></textarea></label>
+<p>移除：退出正常名单，禁止新接单、指定、商品、收新礼物与冠名；普通客户购买、历史订单、应得工资、钱包及结算保留。不取消、退款、处罚或发送通知。预览中的未结事项不会一刀阻断移除。</p>
+<p>解除：引用每个人当前的原移除操作号，不解除独立封禁；不重建缺档、不自动上线或恢复旧商品。需要正常新申请审核 / 管理员明确受控配置。</p>
+<button id="removal-preview" type="button">预览影响与未结事项</button>
+<pre id="removal-preview-result" aria-live="polite"></pre>
+<label class="check"><input id="removal-confirm" type="checkbox"><span>已核对昵称、客户资料ID、用户ID、当前状态及每人的影响；确认仅处理所选账号</span></label>
+<button id="removal-submit" type="submit" disabled>确认提交本批次</button>
+</fieldset></form>
+<section id="removal-receipt" role="status" aria-live="polite"></section>
+<p>结果未知时保留原操作号，使用上方“查询原操作”。不会自动重发或换号。本人历史记录可在“操作记录”按原审计查看。</p>
+</section>

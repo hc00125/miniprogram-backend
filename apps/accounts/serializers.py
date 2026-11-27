@@ -33,8 +33,16 @@ class ClientProfileSerializer(serializers.ModelSerializer):
         ]
 
     def to_representation(self, instance):
+        from .player_eligibility import effective_player
         refresh_expired_account_restriction(instance)
-        return super().to_representation(instance)
+        result = super().to_representation(instance)
+        result['effective_player'] = effective_player(instance)
+        result['player_removed'] = instance.player_removed
+        result['historical_player'] = result['player'] if instance.player_removal_review_after and not result['effective_player']['eligible'] else None
+        result['player_status'] = result['effective_player']['state']
+        if not result['effective_player']['eligible']:
+            result['player'] = None
+        return result
 
     def get_phone_binding(self, obj):
         try:

@@ -40,7 +40,8 @@ def public_list(request):
     )
     queryset = (
         Player.objects
-        .filter(is_archived=False, status=Player.STATUS_APPROVED, is_publicly_visible=True)
+        .filter(status=Player.STATUS_APPROVED, is_publicly_visible=True)
+        .exclude(user__client_profile__player_removed=True)
         .filter(operational_account)
         .select_related(
             'player_type', 'minimum_designated_player_type',
@@ -128,10 +129,6 @@ def public_list(request):
             'created_at': player.created_at.isoformat() if player.created_at else None,
         })
     return Response(result)
-
-
-# Shared public whitelist/read-only detail, including this tree's archived-profile contract.
-from .public_detail import public_detail
 
 
 def profile_settings_payload(player):

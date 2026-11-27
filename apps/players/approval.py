@@ -84,6 +84,10 @@ def approve_player_application(
     if not application.user_id:
         raise ValidationError('申请未绑定用户，无法通过审核')
 
+    profile = ClientProfile.objects.select_for_update().get(user_id=application.user_id)
+    if profile.player_removed or (profile.player_removal_review_after and (application.submitted_at <= profile.player_removal_review_after or application.status != 'pending')):
+        raise ValidationError('陪玩已移除，解除后必须使用新提交的待审申请重新审核')
+
     # 音频属于异步内容安全检测：只有微信最终返回 pass 才允许进入公开陪玩资料。
     ensure_media_publishable(
         user=application.user,
@@ -108,6 +112,8 @@ def approve_player_application(
     if not player_type:
         raise ValidationError('没有可用的陪玩类型，请先在后台启用陪玩类型')
 
+    # Mark current approval inside the same opening transaction before saving Player.
+    ClientProfile.objects.filter(pk=profile.pk).update(player_status='approved')
     try:
         player, _ = Player.objects.update_or_create(
             user=application.user,

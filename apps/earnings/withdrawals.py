@@ -1,4 +1,5 @@
 import uuid
+from datetime import timedelta
 from decimal import Decimal
 
 from django.db import transaction
@@ -10,12 +11,25 @@ from .settlements import release_due_earnings
 from .wallet import ZERO, get_earnings_config, get_or_lock_wallet, qmoney, write_ledger
 
 
+CASH_WITHDRAWAL_COOLDOWN_HOURS = 60
+
+
+def cash_withdrawal_next_at(player):
+    # All created cash requests count, including subsequently returned/failed ones.
+    latest = (Withdrawal.objects.filter(player=player)
+        .exclude(payment_method=Withdrawal.METHOD_DIAMONDS)
+        .order_by('-created_at').values_list('created_at', flat=True).first())
+    return latest + timedelta(hours=CASH_WITHDRAWAL_COOLDOWN_HOURS) if latest else None
+
+
 def generate_withdrawal_no():
     return f"WD{timezone.localtime().strftime('%Y%m%d%H%M%S')}{uuid.uuid4().hex[:8].upper()}"
 
 
 @transaction.atomic
 def create_withdrawal(player, amount, payment_method, account_name, account_no, request_note=''):
+    if payment_method == Withdrawal.METHOD_DIAMONDS:
+        raise ValidationError({'payment_method': '钻石兑换必须使用本人专属兑换服务'})
     release_due_earnings(player=player)
     amount = qmoney(amount)
     config = get_earnings_config()
@@ -29,6 +43,13 @@ def create_withdrawal(player, amount, payment_method, account_name, account_no, 
         raise ValidationError({'account_no': '请填写收款账号'})
 
     wallet = get_or_lock_wallet(player)
+    # Serialize with the existing wallet lock; only read the latest request after it.
+    next_at = cash_withdrawal_next_at(player)
+    if next_at and timezone.now() < next_at:
+        raise ValidationError({
+            'detail': f'现金提现申请需间隔60小时，下次可申请时间：{timezone.localtime(next_at).isoformat()}',
+            'cash_withdrawal_next_at': next_at.isoformat(),
+        })
     if wallet.debt_balance > ZERO:
         raise ValidationError({
             'detail': f'当前有 {wallet.debt_balance} 鱼干待抵扣，请等待后续工资抵扣或联系管理员处理后再提现'
@@ -235,4 +256,41 @@ def return_withdrawal(withdrawal, reason, operator=None, failed=False):
         note='提现金额已退回可提现余额',
         operator=operator,
     )
+    return withdrawal
+
+
+def get_cash_withdrawal_account(actor, withdrawal_no, *, lock=False):
+    from rest_framework.exceptions import NotFound
+    queryset = Withdrawal.objects.filter(withdrawal_no=withdrawal_no, player__user_id=actor.pk)
+    if lock:
+        queryset = queryset.select_for_update(of=('self',))
+    withdrawal = queryset.first()
+    if withdrawal is None:
+        raise NotFound('提现申请不存在')
+    if (withdrawal.payment_method == Withdrawal.METHOD_DIAMONDS
+            or withdrawal.status != Withdrawal.STATUS_PENDING_REVIEW):
+        raise ValidationError({'detail': '只有本人待审核现金提现可以修改收款信息'})
+    return withdrawal
+
+
+@transaction.atomic
+def edit_withdrawal_account(actor, withdrawal_no, account):
+    import json
+    from django.contrib.admin.models import LogEntry, CHANGE
+    from django.contrib.contenttypes.models import ContentType
+    withdrawal = get_cash_withdrawal_account(actor, withdrawal_no, lock=True)
+    fields = ('payment_method', 'account_name', 'account_no')
+    before = {field: getattr(withdrawal, field) for field in fields}
+    after = {field: account[field] for field in fields}
+    if before != after:
+        for field, value in after.items():
+            setattr(withdrawal, field, value)
+        withdrawal.save(update_fields=fields)
+        LogEntry.objects.create(
+            user_id=actor.pk,
+            content_type=ContentType.objects.get_for_model(Withdrawal),
+            object_id=str(withdrawal.pk), object_repr=str(withdrawal)[:200],
+            action_flag=CHANGE,
+            change_message=json.dumps({'actor_id': actor.pk, 'before': before, 'after': after}, ensure_ascii=False),
+        )
     return withdrawal

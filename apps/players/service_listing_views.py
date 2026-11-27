@@ -1,5 +1,6 @@
 from django.conf import settings
 from django.db import transaction
+from apps.common.gift_opening import gift_opening_write
 from django.db.models import Q
 from django.utils import timezone
 from rest_framework import status
@@ -11,7 +12,6 @@ from apps.common.content_security import SCENE_PROFILE, ensure_text_safe, user_o
 from apps.common.permissions import IsApprovedPlayer, current_player
 
 from .escort_qualification import player_has_approved_escort_qualification
-from .archive import ensure_new_business
 from .models import PlayerServiceListing
 
 
@@ -112,6 +112,7 @@ def auto_review(listing):
 
 @api_view(['GET', 'POST'])
 @permission_classes([IsApprovedPlayer])
+@gift_opening_write()
 def service_listings(request):
     player = current_player(request.user)
 
@@ -143,7 +144,6 @@ def service_listings(request):
     ensure_text_safe(custom_description, openid=user_openid(request.user), scene=SCENE_PROFILE)
 
     with transaction.atomic():
-        player = ensure_new_business([player.pk])[0]
         listing, created = PlayerServiceListing.objects.select_for_update().get_or_create(
             player=player,
             spec=spec,
@@ -180,12 +180,11 @@ def service_listings(request):
 
 @api_view(['PATCH'])
 @permission_classes([IsApprovedPlayer])
-@transaction.atomic
+@gift_opening_write()
 def service_listing_detail(request, listing_id):
-    # Player before listing: same lock order as archive, including PATCH races.
-    player = ensure_new_business([current_player(request.user).pk])[0]
+    player = current_player(request.user)
     listing = (
-        PlayerServiceListing.objects.select_for_update(of=('self',))
+        PlayerServiceListing.objects
         .filter(pk=listing_id, player=player)
         .select_related('spec__package', 'spec__required_player_type')
         .first()

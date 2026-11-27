@@ -26,6 +26,13 @@ def cancel_targeted_order(order, reason, operator=None):
     )
     if locked.fulfillment_mode != Order.FULFILLMENT_MODE_TARGETED:
         return None
+    # Only the evidence-validated offline branch bypasses Payment refunds.
+    # Never relax wallet.guard_order for other staff or contradictory records.
+    if locked.source == Order.SOURCE_STAFF or locked.payment_method == 'staff_offline':
+        from apps.dispatch.targeted_refunds import cancel_offline_targeted
+        result = cancel_offline_targeted(locked, reason, operator)
+        order.status, order.canceled_at, order.cancel_reason = locked.status, locked.canceled_at, locked.cancel_reason
+        return result
     from apps.wallet.order_spend import guard_order
     guard_order(locked, cancel=True)
 

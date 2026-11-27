@@ -58,6 +58,9 @@ class PlayerCancellationRecord(models.Model):
     reason = models.CharField(max_length=500)
     previous_order_status = models.CharField(max_length=20, blank=True, default='')
     was_designated = models.BooleanField(default=False)
+    # Nullable: historical cancellations do not prove a purchased source identity.
+    commission_source_index = models.PositiveSmallIntegerField(null=True, editable=False)
+    commission_rate_snapshot = models.DecimalField(max_digits=5, decimal_places=2, null=True, editable=False)
     player_type_id_snapshot = models.PositiveBigIntegerField(blank=True, null=True)
     player_type_name_snapshot = models.CharField(max_length=60, blank=True, default='')
     booked_hours_snapshot = models.DecimalField(max_digits=8, decimal_places=2, default=Decimal('1.00'))

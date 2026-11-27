@@ -45,10 +45,15 @@ def rankings(request):
         return Response({'available': True, 'board': board, 'period': period,
                          'period_start': start.isoformat(), 'period_end': end.isoformat(),
                          'updated_at': now.isoformat(), 'results': boss_results(start, end)})
+    # Older live releases predate archival; do not require its migration.
+    player_model = OrderPlayer._meta.get_field('player').remote_field.model
+    visibility = {'player__is_publicly_visible': True}
+    if any(field.name == 'is_archived' for field in player_model._meta.fields):
+        visibility['player__is_archived'] = False
     rows = (OrderPlayer.objects.filter(
         order__status=Order.STATUS_COMPLETED, order__order_type=Order.ORDER_TYPE_NORMAL, status='已完成',
         grab_time__gte=start, grab_time__lt=end,
-        player__is_archived=False, player__is_publicly_visible=True,
+        **visibility,
     ).values('player_id', 'player__name', 'player__user__client_profile__avatar_url')
       .annotate(value=Count('order_id', distinct=True)).order_by('-value', 'player_id')[:50])
     results = []

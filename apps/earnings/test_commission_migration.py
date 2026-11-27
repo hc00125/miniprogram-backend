@@ -18,7 +18,8 @@ class CommissionMigrationTests(TransactionTestCase):
             restored=CurrentOrder.objects.get(pk=old.pk)
             self.assertEqual(restored.commission_policy,'');self.assertEqual(restored.total_amount,100)
             fresh=CurrentOrder.objects.create(order_no='migration-new',boss_wechat='offline',package_id=p.pk,required_players=1,total_amount=100)
-            self.assertEqual(fresh.commission_policy,'standard25-mini16-v1')
+            self.assertEqual(fresh.commission_policy,'product-spec-v1')
+            self.assertEqual(fresh.commission_rate_snapshot,25)
             with connection.cursor() as cursor:
                 cursor.execute("SELECT column_default FROM information_schema.columns WHERE table_name='orders' AND column_name='commission_policy'")
                 self.assertIn("''",cursor.fetchone()[0])

@@ -1,7 +1,7 @@
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.response import Response
 
-from apps.common.permissions import IsApprovedPlayer, current_player
+from apps.common.permissions import IsPlayerHistory, IsApprovedPlayer, current_player
 from apps.orders.models import Order
 from apps.orders.serializers import PlayerOrderListSerializer
 
@@ -13,7 +13,7 @@ def boss_name_for_order(order):
 
 
 @api_view(['GET'])
-@permission_classes([IsApprovedPlayer])
+@permission_classes([IsPlayerHistory])
 def my_orders(request):
     player = current_player(request.user)
     orders = list(

@@ -68,6 +68,10 @@ class ClientProfile(models.Model):
     avatar_url = models.URLField(blank=True, default='')
     role = models.CharField(max_length=20, default='client')
     player_status = models.CharField(max_length=20, choices=PLAYER_STATUS_CHOICES, default=PLAYER_STATUS_NONE)
+    player_removed = models.BooleanField(default=False, db_index=True, verbose_name='已移除陪玩资格')
+    player_removal_reason = models.CharField(max_length=2000, blank=True, default='')
+    player_removal_operation_id = models.UUIDField(null=True, blank=True, editable=False)
+    player_removal_review_after = models.DateTimeField(null=True, blank=True, editable=False)
     account_status = models.CharField(
         max_length=20,
         choices=ACCOUNT_STATUS_CHOICES,
@@ -116,9 +120,17 @@ class ClientProfile(models.Model):
 
     def save(self, *args, **kwargs):
         from apps.common.gift_opening import gift_opening_write
+        removal_write = kwargs.pop('_player_removal_write', False)
         fields = kwargs.get('update_fields')
-        if fields is None or set(fields) & {'account_status', 'user', 'user_id'}:
+        if fields is None or set(fields) & {'account_status', 'user', 'user_id', 'player_removed', 'player_removal_reason', 'player_removal_operation_id', 'player_removal_review_after'}:
             with gift_opening_write():
+                if self.pk and not removal_write:
+                    current = type(self).objects.filter(pk=self.pk).values('player_removed', 'player_removal_reason', 'player_removal_operation_id', 'player_removal_review_after').first()
+                    if current:
+                        for key, value in current.items():
+                            setattr(self, key, value)
+                        if self.player_removed:
+                            self.player_status = 'none'
                 return super().save(*args, **kwargs)
         return super().save(*args, **kwargs)
 

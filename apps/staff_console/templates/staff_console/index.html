@@ -1,391 +1,61 @@
 {% load static %}<!doctype html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>客服工作台 · 偷吃电竞</title>
-<link rel="stylesheet" href="{% static 'staff_console/console.css' %}?v=ui-distill-20261020-1">
-<script src="{% static 'staff_console/console.js' %}?v=1" defer>
-</script>
-</head>
-<body data-actor="{{ staff_actor_id }}">
-<a class="skip-link" href="#workspace-content">跳转至工作区</a>
-<header>
-<div class="brand">偷吃电竞 <span>客服工作台</span>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>客服工作台 · 偷吃电竞</title><link rel="stylesheet" href="{% static 'staff_console/console.css' %}?v=staff-fine-feedback-20261103-000144"><script src="{% static 'staff_console/console.js' %}?v=renewal-elapsed-unlock-20261109" defer></script>
+<style id="renewal-adjustment-style">
+.renewal-adjustments>li{padding:0 0 20px;margin-bottom:18px;border-bottom:1px solid var(--line);min-width:0;overflow-wrap:anywhere}
+.renewal-adjustments>li:last-child{margin-bottom:0;border-bottom:0}
+.renewal-adjustments>li>button{margin-top:10px}
+#renewal-adjust-form{margin:18px 0 0;padding:18px 0 0;border-top:1px solid var(--line);min-width:0}
+#renewal-adjust-form fieldset{border:0;padding:0;margin:0;min-width:0}
+#renewal-adjust-form label{font-size:14px;line-height:1.6}
+#renewal-adjust-form textarea{min-height:96px;max-width:100%;resize:vertical}
+#renewal-adjust-form .check{align-items:flex-start;gap:10px}
+#renewal-adjust-form .check input{flex:0 0 auto;margin-top:6px}
+#renewal-adjust-form button{min-height:44px;margin:8px 0}
+#renewal-adjust-quote{margin:16px 0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+#renewal-adjust-quote p,#renewal-adjustment-receipt p{margin:6px 0}
+#renewal-adjustment-receipt{overflow-wrap:anywhere}
+@media (max-width:720px){#renewal-adjust-form input,#renewal-adjust-form textarea{font-size:16px}.renewal-adjustments{padding-left:18px}}
+#renewal-total-form{margin:18px 0;min-width:0}
+#renewal-total-form fieldset{min-width:0;border:0;margin:0;padding:0}
+#renewal-total-form textarea{min-height:96px;max-width:100%;resize:vertical}
+#renewal-total-form button{min-height:44px;margin:8px 0}
+#renewal-total-form .check{align-items:flex-start;gap:10px}
+#renewal-total-form .check input{flex:0 0 auto;margin-top:6px}
+#renewal-total-quote,#renewal-total-receipt,#detail-total-receipt{overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+@media (max-width:720px){#renewal-total-form input,#renewal-total-form textarea{font-size:16px;max-width:100%;box-sizing:border-box}}
+</style></head>
+<body data-actor="{{ staff_actor_id }}"><header><div class="brand">偷吃电竞 <span>客服工作台</span></div><div class="operator"><strong id="actor-name">{{ staff_display_name }}</strong><button data-panel="password" hidden>修改密码</button><form method="post" action="/staff/logout/">{% csrf_token %}<button>退出登录</button></form></div></header>
+<main class="workspace"><nav aria-label="业务导航"><button data-panel="home">首页</button><button id="dispatch-new" data-panel="dispatch" data-dispatch-view="create" data-permission="dispatch.use_console" hidden>新建派单</button><button id="dispatch-history" data-panel="dispatch" data-dispatch-view="orders" data-permission="dispatch.use_console" hidden>订单记录</button><button data-panel="diamonds" data-permission="staff_console.credit_boss staff_console.debit_boss" hidden>老板加钻 / 扣钻</button><button data-panel="applications" data-permission="staff_console.review_applications" hidden>身份申请审核</button><button data-panel="updates" data-permission="staff_console.review_updates" hidden>资料变更审核</button><button data-panel="fines" data-permission="staff_console.fine_player" hidden>鱼干罚款</button><button data-panel="replace" data-permission="staff_console.replace_roster" hidden>订单查询 / 换人</button><button data-panel="accounts" data-permission="staff_console.manage_accounts" hidden>账号与权限</button><button data-panel="player-removals" data-permission="staff_console.remove_players" hidden>移除 / 恢复陪玩</button><button data-panel="audit">操作记录</button></nav>
+<aside id="operation-pending" class="card warning" hidden><h2>原操作待核实</h2><p id="operation-label"></p><p>未收到响应不代表失败；刷新保留原操作号，不自动重发或换号。</p><button id="recover-operation">查询原操作</button><button id="renewal-total-retry" type="button" hidden>累计续单原请求重试（不换号）</button><button id="renewal-retry" hidden>续单原请求重试</button><button id="retry-targeted-operation" hidden>原请求重试（不换操作号）</button></aside><aside id="custom-pending" class="warning" hidden><h2>原自定义派单待核实</h2><p id="custom-pending-label"></p><p>查询404不代表未执行；先查询原键。重发只使用原键和完整原内容。</p><button id="custom-check-submission" type="button">查询原自定义请求</button><button id="custom-retry-submission" type="button">显式重发原请求（不换键）</button></aside><div id="notice" role="status" aria-live="polite" hidden></div><div id="auth-error" class="card" hidden>登录失效或权限已变更，本页面已停止操作。<a href="/staff/login/">重新登录</a></div>
+<section id="renewal-total-receipt" class="order-detail-section" role="status" aria-live="polite" hidden></section>
+<section id="renewal-adjustment-receipt" class="order-detail-section" role="status" aria-live="polite" hidden></section>
+<section id="panel-home" class="panel"><h1>值班工作台</h1><p>每名客服独立登录，业务入口按本人权限显示。</p><p class="hint">钻石与鱼干分别记账；人工凭证不代表已验证真实收款。</p><div id="permission-summary"></div></section>
+<section id="panel-dispatch" class="panel" hidden><section id="create" class="panel"><div class="section-head"><div><h1>新建派单</h1><p class="muted">线下收款，线上履约。普通派单进入大厅，专属服务只邀请所选陪玩本人。</p></div><span class="tag">客服代派</span></div><div class="dispatch-grid"><div><fieldset id="entry-fields"><div class="card" id="customer-picker"><h2>选择老板</h2><div class="search-row"><input id="customer-search" placeholder="搜索老板昵称或内部备注" autocomplete="off"><button id="search-customer">搜索</button><button id="show-new">＋ 新增老板</button></div><div id="customer-state" class="picker-state hint" role="status" aria-live="polite">输入老板昵称或备注后搜索</div><div id="customer-results" class="results picker-results" aria-busy="false" hidden></div><div id="selected-customer" class="selected" hidden></div><button id="change-customer" type="button" class="secondary" hidden>更换老板</button><div id="new-customer" class="inset" hidden><h3>建立客户档案</h3><p class="hint">系统自动分配编号；昵称相同不代表同一人，请先核对已有档案。</p><label>老板称呼<input id="new-name" maxlength="100" placeholder="群里的称呼"></label><label>内部备注<input id="new-note" maxlength="300" placeholder="例如：一群 / 常用群备注（仅客服可见）"></label><button id="save-customer" class="primary">保存并选中</button></div></div>
+<div class="card"><h2>填写需求</h2><label>内容来源<select id="dispatch-content-mode"><option value="catalog">现有商品</option><option value="custom">自定义本单内容</option></select></label><label>派单方式<select id="dispatch-mode"><option value="public">普通公开派单（进入大厅）</option><option value="targeted">陪玩上架专属服务（本人邀请）</option></select></label><div id="targeted-selection" hidden><p>单人专属邀请10分钟；接受后待开打，填KOOK房间号并本人开打才计时。拒绝/超时只记录线下退款待处理。</p><div class="picker" id="target-player-picker"><label for="target-player-query">专属陪玩</label><div class="search-row"><input id="target-player-query" placeholder="输入姓名搜索并选择" autocomplete="off"><button id="target-player-search" type="button">搜索</button><button id="change-target-player" type="button" class="secondary" hidden>更换</button></div><div id="target-player-state" class="picker-state hint" role="status" aria-live="polite">输入陪玩姓名后，从候选中选择</div><div id="target-player-results" class="picker-results" aria-busy="false" hidden></div><div id="target-player-pager" class="pager" hidden></div><select id="target-player" hidden aria-hidden="true" tabindex="-1"><option value="">请先搜索并选择陪玩</option></select></div><label>该陪玩的上架服务<select id="target-listing"><option value="">先选择陪玩</option></select></label></div>
+<div id="custom-fields" hidden>
+<div class="two-col"><label>所属游戏<select id="custom-game"></select></label><label>服务类别<select id="custom-group"></select></label><label>商品类型<select id="custom-product-type"></select></label><label>本单名称<input id="custom-name" maxlength="80" autocomplete="off"></label></div>
+<div class="two-col"><label>引用商品模板（选填）<select id="custom-template"><option value="">不引用模板</option></select></label><label>引用规格（选填）<select id="custom-template-spec"><option value="">不引用规格</option></select></label></div>
+<button id="custom-options-refresh" type="button" class="secondary">刷新可用配置</button><p id="custom-options-state" class="hint" role="status"></p>
+<div id="custom-public-selection" class="two-col"><label>公开接单人数<select id="custom-count"></select></label><label>全组最低接单档位<select id="custom-player-type"></select></label></div>
+<div id="custom-target-selection" hidden><label for="custom-player-query">指定陪玩（最多3人，本人接受后才入组）</label><div class="search-row"><input id="custom-player-query" autocomplete="off" placeholder="搜索真实陪玩账号"><button id="custom-player-search" type="button">搜索</button></div><p id="custom-player-state" class="picker-state hint" role="status" aria-live="polite"></p><div id="custom-player-results" class="picker-results" hidden aria-busy="false"></div><div id="custom-player-pager" class="pager" hidden></div><ul id="custom-selected-players" class="order-timeline"></ul><p id="custom-target-count" class="readonly">已选0人</p></div>
+<label class="check"><input id="custom-escort" type="checkbox"><span>须具备护航资格</span></label>
+<div class="two-col"><label><span id="custom-price-label">整组每小时价格（元，已含全部人员）</span><input id="custom-price" inputmode="decimal" autocomplete="off"></label><label>本单平台抽成（%，0–100）<input id="custom-commission" inputmode="decimal" autocomplete="off"></label></div>
 </div>
-<div class="operator">
-<strong id="actor-name">{{ staff_display_name }}</strong>
-<button data-panel="password" hidden>修改密码</button>
-<form method="post" action="/staff/logout/">{% csrf_token %}<button>退出登录</button>
-</form>
-</div>
-</header>
-<main id="workspace-content" class="workspace" tabindex="-1">
-<nav aria-label="业务导航">
-<div class="nav-group">
-<p class="nav-heading">工作空间</p>
-<button data-panel="home">首页</button>
-</div>
-<div class="nav-group">
-<p class="nav-heading">业务处理</p>
-<button data-panel="dispatch" data-permission="dispatch.use_console" hidden>派单</button>
-<button data-panel="diamonds" data-permission="staff_console.credit_boss staff_console.debit_boss" hidden>老板加钻 / 扣钻</button>
-<button data-panel="fines" data-permission="staff_console.fine_player" hidden>鱼干罚款</button>
-<button data-panel="replace" data-permission="staff_console.replace_roster" hidden>订单查询 / 换人</button>
-</div>
-<div class="nav-group">
-<p class="nav-heading">审核协作</p>
-<button data-panel="applications" data-permission="staff_console.review_applications" hidden>身份申请审核</button>
-<button data-panel="updates" data-permission="staff_console.review_updates" hidden>资料变更审核</button>
-</div>
-<div class="nav-group">
-<p class="nav-heading">管理与追溯</p>
-<button data-panel="accounts" data-permission="staff_console.manage_accounts" hidden>账号与权限</button>
-<button data-panel="audit">操作记录</button>
-</div>
-</nav>
-<aside id="operation-pending" class="card warning" hidden>
-<h2>原操作待核实</h2>
-<p id="operation-label">
-</p>
-<p>未收到响应不代表失败；刷新后仍保留原操作号。只查询，不自动重发，也不创建新操作号。</p>
-<button id="recover-operation">查询原操作</button>
-</aside>
-<div id="notice" role="status" aria-live="polite" hidden>
-</div>
-<div id="auth-error" class="card" hidden>登录失效或权限已变更，本页面已停止操作。<a href="/staff/login/">重新登录</a>
-</div>
-<section id="panel-home" class="panel" tabindex="-1">
-<h1>当前账号权限</h1>
-<div id="permission-summary">
-</div>
-</section>
-<section id="panel-dispatch" class="panel" hidden>
-<div class="section-head">
-<button id="dispatch-new">新建派单</button>
-<button id="dispatch-history">订单记录与查询</button>
-</div>
-<section id="create" class="panel">
-<div class="section-head">
-<div>
-<h1>新建派单</h1>
-<p class="muted">线下收款，线上履约。发布后直接进入小程序抢单大厅。</p>
-</div>
-</div>
-<div class="dispatch-grid">
-<div>
-<fieldset id="entry-fields">
-<div class="card">
-<h2>选择老板</h2>
-<div class="search-row">
-<input id="customer-search" aria-label="搜索老板昵称或内部备注" placeholder="搜索老板昵称或内部备注" autocomplete="off">
-<button id="search-customer">搜索</button>
-<button id="show-new">＋ 新增老板</button>
-</div>
-<div id="customer-results" class="results">
-</div>
-<div id="selected-customer" class="selected" hidden>
-</div>
-<div id="new-customer" class="inset" hidden>
-<h3>建立客户档案</h3>
-<p class="hint">系统自动分配编号；昵称相同不代表同一人，请先核对已有档案。</p>
-<label>老板称呼<input id="new-name" maxlength="100" placeholder="群里的称呼">
-</label>
-<label>内部备注<input id="new-note" maxlength="300" placeholder="例如：一群 / 常用群备注（仅客服可见）">
-</label>
-<button id="save-customer" class="primary">保存并选中</button>
-</div>
-</div>
-<div class="card">
-<h2>填写需求</h2>
-<div class="two-col">
-<label>商品<select id="package">
-<option value="">正在加载商品…</option>
-</select>
-</label>
-<label>规格<select id="spec">
-<option value="">先选择商品</option>
-</select>
-</label>
-<label>服务时长<input type="number" min="1" max="24" step="1" value="1" id="hours">
-<span id="hours-hint" class="hint">小时制商品 1–24 小时</span>
-</label>
-<label>服务人数<div id="players" class="readonly">由商品自动确定</div>
-</label>
-</div>
-<label>游戏 / 房间信息<input id="game-id" maxlength="100" placeholder="选填：游戏ID、房间号等">
-</label>
-<label>订单备注<textarea id="boss-note" maxlength="500" placeholder="打手可见的服务要求；不要填写客服内部备注">
-</textarea>
-</label>
-<button id="quote" class="secondary">核算价格</button>
-</div>
-</fieldset>
-</div>
-<aside>
-<div class="card summary">
-<h2>确认收款与派单</h2>
-<p class="hint">按当前商品和规格计价，不支持手改总价。</p>
-<div class="price" id="amount">未核价</div>
-<p id="quote-summary" class="muted">选好老板和商品后核算价格</p>
-<label>收款记录<input id="receipt-note" maxlength="200" placeholder="例如：微信转账已核实 / 收款时间">
-</label>
-<label class="check">
-<input type="checkbox" id="received">
-<span>我已核实收到上述金额的线下款项</span>
-</label>
-<p class="hint">不会扣老板钻石；发布本身不发放工资，打手完成服务后按现有规则结算。</p>
-<button id="publish" class="primary full" disabled>确认已收款并派单</button>
-<div id="pending" hidden>
-<p class="warning">发单结果待核实，不能直接再发一单。</p>
-<button id="check-submission">查询原请求</button>
-<p class="hint">仅查询原键，不自动重发或换新键。</p>
-</div>
-</div>
-<div class="hint">新老板无需先登录，可按已有客户档案派单。客户编号只用于区分档案，不是本人凭证；小程序历史订单绑定需通过既有认领审核流程核实，不能直接凭编号关联。</div>
-</aside>
-</div>
-</section>
-<section id="orders" class="panel" hidden>
-<div class="section-head">
-<div>
-<h1>订单记录</h1>
-<p class="muted">与小程序共用订单，无需再次录入。线下收款与钻石支付分别标记。</p>
-</div>
-</div>
-<div class="card">
-<div class="filters">
-<input id="order-search" aria-label="搜索订单号或老板昵称" placeholder="搜索订单号或老板昵称">
-<select id="order-source" aria-label="订单来源">
-<option value="staff">客服代派</option>
-<option value="self">老板自助</option>
-<option value="all">全部来源</option>
-</select>
-<select id="order-status" aria-label="订单状态">
-<option value="">全部状态</option>
-<option>待接单</option>
-<option>待支付</option>
-<option>待开打</option>
-<option>进行中</option>
-<option>已完成</option>
-<option>已取消</option>
-</select>
-<label class="check">
-<input id="mine" type="checkbox">只看我发的</label>
-<button id="refresh-orders">查询</button>
-</div>
-<div class="table-wrap" tabindex="0" role="region" aria-label="订单列表，可横向滚动">
-<table>
-<thead>
-<tr>
-<th>老板 / 订单</th>
-<th>商品</th>
-<th>收款 / 金额</th>
-<th>状态 / 阵容</th>
-<th>发单人</th>
-<th scope="col">操作</th>
-</tr>
-</thead>
-<tbody id="order-rows">
-</tbody>
-</table>
-</div>
-<div class="pager">
-<button id="prev">上一页</button>
-<span id="page-info">
-</span>
-<button id="next">下一页</button>
-</div>
-</div>
-</section>
-<section id="detail-dialog" class="card" hidden>
-<div class="section-head">
-<h2>订单详情</h2>
-<button id="close-detail">关闭</button>
-</div>
-<div id="detail-content">
-</div>
-</section>
-</section>
-<section id="panel-diamonds" class="panel" hidden>
-<h1>老板加钻 / 扣钻</h1>
-<p class="hint">金额单位为钻石（最多1位小数），钱包元金额由服务端换算；截图和单号仅记录人工依据。</p>
-<div class="card">
-<div class="search-row">
-<label>搜索老板<input id="boss-query" autocomplete="off">
-</label>
-<button id="boss-search">搜索</button>
-</div>
-<form id="diamond-form">
-<fieldset>
-<label>老板档案<select id="boss-id" required>
-<option value="">先搜索并选择老板</option>
-</select>
-</label>
-<div class="two-col">
-<label>动作<select id="diamond-direction">
-</select>
-</label>
-<label>钻石数量<input id="diamonds-amount" inputmode="decimal" autocomplete="off" required>
-</label>
-</div>
-<label>外部收款交易单号<input id="external-receipt" required maxlength="100">
-</label>
-<label>小程序服务订单号<input id="service-order" required maxlength="100">
-</label>
-<label>原因<textarea id="diamonds-reason" required maxlength="500">
-</textarea>
-</label>
-<label>收款 / 调整凭证（必填）<input id="diamond-file" type="file" accept="image/jpeg,image/png,image/webp">
-</label>
-<button id="diamond-upload" type="button">上传私有截图</button>
-<div id="diamond-evidence" role="status">
-</div>
-<button class="primary" type="submit">核对并确认调整</button>
-</fieldset>
-</form>
-</div>
-</section>
-<section id="panel-applications" class="panel" hidden>
-<div class="section-head">
-<h1>身份申请审核</h1>
-<button id="applications-refresh">刷新待审</button>
-</div>
-<p class="hint">审核将直接调用现行审批链。请核对申请内容，填写批准依据或驳回原因。</p>
-<div id="applications-rows">
-</div>
-<div id="applications-pager" class="pager">
-</div>
-</section>
-<section id="panel-updates" class="panel" hidden>
-<div class="section-head">
-<h1>资料变更审核</h1>
-<button id="updates-refresh">刷新待审</button>
-</div>
-<p class="hint">审核将直接调用现行审批链。请核对申请内容，填写批准依据或驳回原因。</p>
-<div id="updates-rows">
-</div>
-<div id="updates-pager" class="pager">
-</div>
-</section>
-<section id="panel-fines" class="panel" hidden>
-<h1>鱼干罚款</h1>
-<p class="hint">只填写鱼干，不乘汇率。先扣可用鱼干，不改待审核工资；不足部分成为欠款。</p>
-<div class="card">
-<div class="search-row">
-<label>搜索陪玩<input id="fine-query">
-</label>
-<button id="fine-search">搜索</button>
-</div>
-<form id="fine-form" data-operation-form>
-<fieldset>
-<label>陪玩<select id="fine-player" required>
-<option value="">先搜索选择陪玩</option>
-</select>
-</label>
-<label>鱼干数量<input id="fish-amount" inputmode="decimal" required>
-</label>
-<label>关联服务订单号（可选）<input id="fine-order">
-</label>
-<label>罚款原因<textarea id="fine-reason" required maxlength="500">
-</textarea>
-</label>
-<button type="submit" class="primary">核对并确认罚款</button>
-</fieldset>
-</form>
-</div>
-</section>
-<section id="panel-replace" class="panel" hidden>
-<h1>订单查询 / 换人</h1>
-<p class="hint">未开打或进行中可受控换人；完成订单禁止。计时和分段收入由服务端决定，不自动罚款或停接单。</p>
-<div class="card">
-<div class="search-row">
-<label>服务订单号<input id="replace-order" autocomplete="off">
-</label>
-<button id="load-replace-order">查询订单</button>
-</div>
-<div id="replace-detail" role="status">输入完整订单号查询</div>
-<form id="replace-form" data-operation-form>
-<fieldset disabled>
-<label>换出原名额<select id="outgoing-member">
-</select>
-</label>
-<div class="search-row">
-<label>搜索接替陪玩<input id="replacement-query">
-</label>
-<button type="button" id="replacement-search">搜索</button>
-</div>
-<label>接替陪玩<select id="incoming-player">
-<option value="">先搜索并选择</option>
-</select>
-</label>
-<label>换人原因<textarea id="replace-reason" required maxlength="500">
-</textarea>
-</label>
-<button type="submit" class="primary">核对并确认换人</button>
-</fieldset>
-</form>
-</div>
-</section>
-<section id="panel-accounts" class="panel" hidden>
-<div class="section-head">
-<h1>账号与权限</h1>
-<button id="accounts-refresh">刷新</button>
-</div>
-<p class="hint">每名客服独立账号；登录资格与业务权限分开。只能授予自己的可授权范围，不修改超级用户，不给自己提权。密码不会进入浏览器持久存储。</p>
-<form id="account-create" class="card" data-operation-form>
-<fieldset>
-<h2>开通客服账号</h2>
-<div class="two-col">
-<label>用户名<input id="account-username" autocomplete="off" required>
-</label>
-<label>显示姓名<input id="account-display" required>
-</label>
-</div>
-<label>初始密码<input id="account-password" type="password" autocomplete="new-password" required>
-</label>
-<label class="check">
-<input id="account-enabled" type="checkbox" checked>启用账号</label>
-<div id="account-permission-choices" class="permission-choices">
-</div>
-<button type="submit" class="primary">确认开通</button>
-</fieldset>
-</form>
-<div id="account-rows">
-</div>
-<div id="accounts-pager" class="pager">
-</div>
-</section>
-<section id="panel-audit" class="panel" hidden>
-<div class="section-head">
-<h1>操作记录</h1>
-<button id="audit-refresh">刷新</button>
-</div>
-<p id="audit-scope" class="hint">
-</p>
-<div id="audit-rows">
-</div>
-<div id="audit-pager" class="pager">
-</div>
-</section>
-<section id="panel-password" class="panel" hidden>
-<h1>修改本人密码</h1>
-<div class="card">
-<form id="password-change-form" data-operation-form="true">
-<fieldset>
-<label for="current-password">当前密码</label>
-<input id="current-password" type="password" autocomplete="current-password" required maxlength="1024">
-<label for="new-password">新密码</label>
-<input id="new-password" type="password" autocomplete="new-password" required minlength="8" maxlength="1024">
-<label for="confirm-password">再次输入新密码</label>
-<input id="confirm-password" type="password" autocomplete="new-password" required minlength="8" maxlength="1024">
-<button class="primary" type="submit">确认修改本人密码</button>
-</fieldset>
-</form>
-<p class="hint">成功后保留当前登录，其他旧会话失效。不要在聊天或操作记录中发送密码；结果未知时只查询原操作号，不保存或重发密码。</p>
-<p>忘记当前密码？请联系有账号管理权限的管理员重置。</p>
-</div>
-</section>
+<div class="two-col"><label>商品<select id="package"><option value="">正在加载商品…</option></select></label><label>规格<select id="spec"><option value="">先选择商品</option></select></label><label>服务时长<input type="number" min="1" max="24" step="1" value="1" id="hours"><span id="hours-hint" class="hint">小时制商品 1–24 小时</span></label><label>服务人数<div id="players" class="readonly">由商品自动确定</div></label></div><label>游戏 / 房间信息<input id="game-id" maxlength="100" placeholder="选填：游戏ID、房间号等"></label><label><span id="dispatch-note-label">订单备注</span><textarea id="boss-note" maxlength="500" placeholder="打手可见的服务要求；不要填写客服内部备注"></textarea></label><button id="quote" class="secondary">核算价格</button></div></fieldset></div>
+<aside><div class="card summary"><h2>确认收款与派单</h2><p id="dispatch-price-hint" class="hint">按当前商品和规格计价，不支持手改总价。</p><div class="price" id="amount">未核价</div><div id="quote-summary" class="muted" role="status" aria-live="polite">选好老板和商品后核算价格</div><div id="settlement-preview" role="status" aria-live="polite" hidden></div><label>收款记录<input id="receipt-note" maxlength="200" placeholder="例如：微信转账已核实 / 收款时间"></label><label class="check"><input type="checkbox" id="received"><span>我已核实收到上述金额的线下款项</span></label><p class="hint">不会扣老板钻石；发布本身不发放工资，打手完成服务后按现有规则结算。</p><button id="publish" class="primary full" disabled>确认已收款并派单</button><div id="pending" hidden><p class="warning">发单结果待核实，不能直接再发一单。</p><button id="check-submission">查询原请求</button><p class="hint">仅查询原键，不自动重发或换新键。</p></div></div><div class="card hint">新老板无需先登录，可按已有客户档案派单。客户编号只用于区分档案，不是本人凭证；小程序历史订单绑定需通过既有认领审核流程核实，不能直接凭编号关联。</div></aside></div></section>
+<section id="orders" class="panel order-workspace" hidden><div class="section-head"><div><h1>订单记录 / 老板查单</h1><p class="muted">默认查询全部来源；可按来源、状态、本人派单继续筛选。查询不会建档、绑定或改动账务。</p></div></div><div class="card"><div class="filters"><label>查询方式<select id="order-search-mode"><option value="q">综合：订单号 / 昵称</option><option value="boss_id">小程序展示ID（8位）</option><option value="profile_id">老板档案编号</option><option value="nickname">老板昵称 / 称呼</option></select></label><label>查询内容<input id="order-search" placeholder="搜索订单号或老板昵称" autocomplete="off"></label><label>订单来源<select id="order-source"><option value="all">全部来源</option><option value="staff">客服派单</option><option value="self">小程序订单</option><option value="legacy">历史</option></select></label><label>订单状态<select id="order-status"><option value="">全部状态</option><option>待接单</option><option>待支付</option><option>待开打</option><option>进行中</option><option>已完成</option><option>已取消</option></select></label><label class="check"><input id="mine" type="checkbox">只看我发的</label><button id="refresh-orders" class="primary">查询</button></div><p class="hint">小程序展示ID是“我的”页8位标识；老板档案编号不是线下客户编号。同名不代表同一人；归属冲突不计入老板搜索，请按订单号人工核对。</p><p id="order-search-state" role="status" aria-live="polite"></p><div class="table-wrap"><table><thead><tr><th scope="col">老板 / 订单</th><th scope="col">商品</th><th scope="col">金额 / 收款</th><th scope="col">状态 / 阵容</th><th scope="col">发单人 / 时间</th><th scope="col">操作</th></tr></thead><tbody id="order-rows"></tbody></table></div><div class="pager"><button id="prev">上一页</button><span id="page-info"></span><button id="next">下一页</button></div></div></section>
+</section><section id="panel-diamonds" class="panel" hidden><h1>老板加钻 / 扣钻</h1><p class="hint">金额单位为钻石（最多1位小数），钱包元金额由服务端换算；截图和单号仅记录人工依据。扣钻仅需老板、钻石数量和原因，截图、订单号、外部交易号选填；加钻仍须完整凭证。</p><div class="card"><div class="search-row"><label>搜索老板<input id="boss-query" autocomplete="off"></label><button id="boss-search">搜索</button></div><form id="diamond-form"><fieldset><label>老板档案<select id="boss-id" required><option value="">先搜索并选择老板</option></select></label><div class="two-col"><label>动作<select id="diamond-direction"></select></label><label>钻石数量<input id="diamonds-amount" inputmode="decimal" autocomplete="off" required></label></div><label>外部收款交易单号（加钻必填，扣钻选填）<input id="external-receipt" required maxlength="128"></label><label>小程序服务订单号（加钻必填，扣钻选填）<input id="service-order" required maxlength="20"></label><label>原因<textarea id="diamonds-reason" required maxlength="500"></textarea></label><label>收款 / 调整凭证（加钻必填，扣钻选填）<input id="diamond-file" type="file" accept="image/jpeg,image/png,image/webp"></label><button id="diamond-upload" type="button">上传私有截图</button><div id="diamond-evidence" role="status"></div><button class="primary" type="submit">核对并确认调整</button></fieldset></form></div></section><section id="panel-applications" class="panel" hidden><div class="section-head"><h1>身份申请审核</h1><button id="applications-refresh">刷新待审</button></div><p class="hint">审核将直接调用现行审批链。请核对申请内容，填写批准依据或驳回原因。</p><div id="applications-rows"></div><div id="applications-pager" class="pager"></div></section><section id="panel-updates" class="panel" hidden><div class="section-head"><h1>资料变更审核</h1><button id="updates-refresh">刷新待审</button></div><p class="hint">审核将直接调用现行审批链。请核对申请内容，填写批准依据或驳回原因。</p><div id="updates-rows"></div><div id="updates-pager" class="pager"></div></section><section id="panel-fines" class="panel" hidden><h1>鱼干罚款</h1><p class="hint">只填写鱼干，不乘汇率。先扣可用鱼干，不改待审核工资；不足部分成为欠款。</p><div class="card"><div class="search-row"><label>搜索陪玩<input id="fine-query"></label><button id="fine-search">搜索</button></div><form id="fine-form" data-operation-form><fieldset><label>陪玩<select id="fine-player" required><option value="">先搜索选择陪玩</option></select></label><label>鱼干数量<input id="fish-amount" inputmode="decimal" required></label><label>关联服务订单号（可选）<input id="fine-order"></label><label>罚款原因<textarea id="fine-reason" required maxlength="500"></textarea></label><button id="fine-submit" type="submit" class="primary" disabled>核对并确认罚款</button></fieldset><div id="fine-feedback" role="status" aria-live="polite" aria-atomic="true" tabindex="-1" hidden></div><button id="fine-recover" type="button" hidden>查询原扣款结果</button></form></div></section><section id="panel-replace" class="panel" hidden><h1>订单查询 / 换人</h1><p class="hint">未开打或进行中可受控换人；完成订单禁止。计时和分段收入由服务端决定，不自动罚款或停接单。</p><div class="card"><div class="search-row"><label>服务订单号<input id="replace-order" autocomplete="off"></label><button id="load-replace-order">查询订单</button></div><div id="replace-detail" role="status">输入完整订单号查询</div><form id="replace-form" data-operation-form><fieldset disabled><label>换出原名额<select id="outgoing-member"></select></label><div class="search-row"><label>搜索接替陪玩<input id="replacement-query"></label><button type="button" id="replacement-search">搜索</button></div><label>接替陪玩<select id="incoming-player"><option value="">先搜索并选择</option></select></label><label>换人原因<textarea id="replace-reason" required maxlength="500"></textarea></label><button type="submit" class="primary">核对并确认换人</button></fieldset></form></div></section><section id="panel-accounts" class="panel" hidden><div class="section-head"><h1>账号与权限</h1><button id="accounts-refresh">刷新</button></div><p class="hint">每名客服独立账号；登录资格与业务权限分开。只能授予自己的可授权范围，不修改超级用户，不给自己提权。密码不会进入浏览器持久存储。</p><form id="account-create" class="card" data-operation-form><fieldset><h2>开通客服账号</h2><div class="two-col"><label>用户名<input id="account-username" autocomplete="off" required></label><label>显示姓名<input id="account-display" required></label></div><label>初始密码<input id="account-password" type="password" autocomplete="new-password" required></label><label class="check"><input id="account-enabled" type="checkbox" checked>启用账号</label><div id="account-permission-choices" class="permission-choices"></div><button type="submit" class="primary">确认开通</button></fieldset></form><div id="account-rows"></div><div id="accounts-pager" class="pager"></div></section><section id="panel-audit" class="panel" hidden><div class="section-head"><h1>操作记录</h1><button id="audit-refresh">刷新</button></div><p id="audit-scope" class="hint"></p><div id="audit-rows"></div><div id="audit-pager" class="pager"></div></section><section id="panel-password" class="panel" hidden><h1>修改本人密码</h1><div class="card"><form id="password-change-form" data-operation-form="true"><fieldset><label for="current-password">当前密码</label><input id="current-password" type="password" autocomplete="current-password" required maxlength="1024"><label for="new-password">新密码</label><input id="new-password" type="password" autocomplete="new-password" required minlength="8" maxlength="1024"><label for="confirm-password">再次输入新密码</label><input id="confirm-password" type="password" autocomplete="new-password" required minlength="8" maxlength="1024"><button class="primary" type="submit">确认修改本人密码</button></fieldset></form><p class="hint">成功后保留当前登录，其他旧会话失效。不要在聊天或操作记录中发送密码；结果未知时只查询原操作号，不保存或重发密码。</p><p>忘记当前密码？请联系有账号管理权限的管理员重置。</p></div></section>
+{% include 'staff_console/player_removals.html' %}
 </main>
-</body>
-</html>
+<section id="detail-dialog" class="order-modal" role="dialog" aria-modal="true" aria-labelledby="order-detail-title" hidden>
+ <div class="order-modal-card">
+  <div class="order-modal-head"><h2 id="order-detail-title">订单详情</h2><button id="close-detail" type="button" aria-label="关闭订单详情">关闭</button></div>
+  <div class="order-modal-scroll">
+   <div id="detail-feedback" role="status" aria-live="polite" hidden></div>
+   <aside id="detail-operation-pending" class="warning" hidden><strong>原操作待核实</strong><p id="detail-operation-label"></p><p>未收到响应不代表失败；保留原账号和操作号，不要重复创建。</p><button id="detail-recover-operation" type="button">查询原操作</button><button id="detail-renewal-total-retry" type="button" hidden>累计续单原请求重试（不换号）</button><button id="detail-renewal-retry" type="button" hidden>续单原请求重试</button><button id="detail-retry-targeted-operation" type="button" hidden>专属原请求重试（不换操作号）</button></aside>
+   <section id="detail-total-receipt" class="order-detail-section" role="status" aria-live="polite" hidden></section>
+   <div id="detail-content"></div>
+  </div>
+ </div>
+</section>
+</body></html>

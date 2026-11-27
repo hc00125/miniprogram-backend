@@ -10,6 +10,7 @@ from apps.catalog.models import PackageSpec
 from apps.players.models import Player
 
 from .models import Order, OrderDesignation, OrderPlayer, OrderStatusLog
+from apps.common.gift_opening import gift_opening_write
 
 
 DESIGNATION_TTL_MINUTES = 10
@@ -44,8 +45,6 @@ def validate_designated_players(raw_ids, required_players):
     if not player_ids:
         return []
 
-    from apps.players.archive import ensure_new_business
-    ensure_new_business(player_ids)
     players = list(
         Player.objects
         .filter(id__in=player_ids, status=Player.STATUS_APPROVED)
@@ -170,26 +169,22 @@ def create_designations(order, players):
 
 
 @order_event_boundary
-@transaction.atomic
-def create_targeted_designation(order, *, confirmed_payment=None):
+def create_targeted_designation(order):
     """Create the invitation only after a designated-product order is paid."""
     if order.fulfillment_mode != Order.FULFILLMENT_MODE_TARGETED:
         return None
     if not order.target_player_id:
         raise ValidationError({'detail': '指定商品缺少所属陪玩师，无法发送邀请'})
 
-    # Serialize idempotent creation with mark_payment_paid and other callers.
-    order = Order.objects.select_for_update().get(pk=order.pk)
-    designation = OrderDesignation.objects.filter(order=order, player_id=order.target_player_id).first()
-    created = designation is None
-    if created:
-        designation = OrderDesignation(
-            order=order, player_id=order.target_player_id,
-            status=OrderDesignation.STATUS_PENDING,
-            extra_amount=DESIGNATION_EXTRA_AMOUNT,
-            expires_at=timezone.now() + timedelta(minutes=DESIGNATION_TTL_MINUTES),
-        )
-        designation.save(confirmed_payment=confirmed_payment)
+    designation, created = OrderDesignation.objects.get_or_create(
+        order=order,
+        player_id=order.target_player_id,
+        defaults={
+            'status': OrderDesignation.STATUS_PENDING,
+            'extra_amount': DESIGNATION_EXTRA_AMOUNT,
+            'expires_at': timezone.now() + timedelta(minutes=DESIGNATION_TTL_MINUTES),
+        },
+    )
     if created:
         sync_designated_players_snapshot(order)
         OrderStatusLog.objects.create(
@@ -253,15 +248,17 @@ def sync_designated_players_snapshot(order):
 @order_event_boundary
 def expire_due_designations(order=None, now=None):
     now = now or timezone.now()
+    from apps.dispatch.targeted_refunds import expire_staff_targeted
+    staff_updated = expire_staff_targeted(order=order, now=now)
     queryset = OrderDesignation.objects.filter(
         status=OrderDesignation.STATUS_PENDING,
         expires_at__lte=now,
-    )
+    ).exclude(order__source='staff', order__fulfillment_mode='targeted')
     if order is not None:
         queryset = queryset.filter(order=order)
     affected_order_ids = list(queryset.values_list('order_id', flat=True).distinct())
     if not affected_order_ids:
-        return 0
+        return staff_updated
     updated = queryset.update(status=OrderDesignation.STATUS_EXPIRED, responded_at=now)
     for order_obj in Order.objects.filter(id__in=affected_order_ids).select_related('target_player'):
         sync_designated_players_snapshot(order_obj)
@@ -274,7 +271,7 @@ def expire_due_designations(order=None, now=None):
             to_status=order_obj.status,
             reason='指定陪玩邀请超时，名额已转为公开抢单',
         )
-    return updated
+    return updated + staff_updated
 
 
 def pending_designation(order, player):
@@ -322,13 +319,34 @@ def finalize_lineup_if_full(order, operator=None, reason='接单人数已满，�
     return order
 
 
+@gift_opening_write()
 @transaction.atomic
 @order_event_boundary
 def accept_designation(order_no, player, operator=None):
-    from apps.players.archive import ensure_new_business
-    player = ensure_new_business([player.pk])[0]
+    from .listing_eligibility import reserve_player_user, locked_player, eligibility_error
+    reserve_player_user(player.pk)
     order = Order.objects.select_for_update().get(order_no=order_no)
+    player = locked_player(player.pk)
+    spec = PackageSpec.objects.select_related('package','required_player_type').filter(pk=order.spec_id).first()
+    blocked = eligibility_error(player, spec)
+    if order.staff_custom_snapshot:
+        from apps.dispatch.custom import player_error
+        blocked=player_error(player,order.staff_custom_snapshot['requires_escort_qualification']) or blocked
+    if blocked:
+        raise ValidationError({'detail': blocked})
     expire_due_designations(order=order)
+    if order.staff_custom_snapshot:
+        from .custom_roster import accept as accept_swap
+        designation=OrderDesignation.objects.select_for_update().filter(order=order,player=player).first()
+        if designation and accept_swap(order,player,designation):return order
+    if order.source == Order.SOURCE_STAFF and order.fulfillment_mode == Order.FULFILLMENT_MODE_TARGETED:
+        if (player.pk not in order.staff_custom_snapshot['target_player_ids'] if order.staff_custom_snapshot else player.pk != order.target_player_id):
+            raise ValidationError({'detail':'您没有该订单的指定邀请'})
+        order.refresh_from_db()
+        if order.status == Order.STATUS_CANCELLED:
+            # Return the committed terminal fact; the HTTP adapter reports 409
+            # AFTER this atomic block, not an exception that undoes expiration.
+            return order
     if order.order_type != Order.ORDER_TYPE_NORMAL or order.status != Order.STATUS_WAITING:
         raise ValidationError({'detail': '当前订单状态不能接受指定邀请'})
     if not player.can_accept_orders:
@@ -365,6 +383,15 @@ def accept_designation(order_no, player, operator=None):
         return finalize_lineup_if_full(order, operator)
     if order.order_players.count() >= order.required_players:
         raise ValidationError({'detail': '订单人数已满'})
+
+    # Recheck creation's busy rule under the existing Player lock, after replay.
+    if order.staff_custom_snapshot and order.fulfillment_mode == Order.FULFILLMENT_MODE_TARGETED:
+        if OrderPlayer.objects.filter(
+            player=player,
+            order__order_type=Order.ORDER_TYPE_NORMAL,
+            order__status__in=ACTIVE_PLAYER_ORDER_STATUSES,
+        ).exclude(order=order).exists():
+            raise ValidationError({'detail': f'{player.name}当前已有进行中的订单，暂不能指定'})
 
     OrderPlayer.objects.create(
         order=order,
@@ -406,6 +433,9 @@ def decline_designation(order_no, player, operator=None):
     designation.responded_at = timezone.now()
     designation.save(update_fields=['status', 'responded_at'])
     sync_designated_players_snapshot(order)
+    from .custom_roster import swap_operation
+    if swap_operation(designation):
+        return order  # Incoming declined the handoff; the original member continues.
     if order.fulfillment_mode == Order.FULFILLMENT_MODE_TARGETED:
         cancel_targeted_order(order, f'指定陪玩师 {player.name} 已拒绝服务', operator=operator)
         return order

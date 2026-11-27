@@ -4,12 +4,12 @@ from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.response import Response
 
-from apps.common.permissions import IsApprovedPlayer, current_player
+from apps.common.permissions import IsPlayerHistory, IsApprovedPlayer, current_player
 from apps.orders.models import Order, OrderPlayer, OrderStatusLog
 
 
 @api_view(['POST'])
-@permission_classes([IsApprovedPlayer])
+@permission_classes([IsPlayerHistory])
 @transaction.atomic
 def confirm_room_entry(request, order_no):
     player = current_player(request.user)

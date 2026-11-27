@@ -99,6 +99,8 @@ def cancel_player_order(order_no, player, reason, operator=None):
         raise ValidationError({'detail': '订单不存在'})
     if order.status not in ACTIVE_CANCEL_STATUSES:
         raise ValidationError({'detail': '当前订单状态不能取消接单'})
+    if order.staff_roster_changes.exists():
+        raise ValidationError({'detail': '该订单已有客服换人服务段，请由客服继续处理，不能自退删除历史'})
 
     relation = (
         OrderPlayer.objects.select_for_update()
@@ -124,6 +126,8 @@ def cancel_player_order(order_no, player, reason, operator=None):
         reason=reason,
         previous_order_status=previous_status,
         was_designated=bool(relation.is_designated),
+        commission_source_index=relation.commission_source_index,
+        commission_rate_snapshot=relation.commission_rate_snapshot,
         player_type_id_snapshot=getattr(player_type, 'id', None),
         player_type_name_snapshot=getattr(player_type, 'name', '') or '',
         booked_hours_snapshot=preview['booked_hours'],

@@ -207,16 +207,18 @@ class Withdrawal(models.Model):
         (STATUS_FAILED, '打款失败'),
     ]
 
+    METHOD_DIAMONDS = 'diamonds'
     METHOD_WECHAT = 'wechat'
     METHOD_ALIPAY = 'alipay'
     METHOD_BANK = 'bank'
     METHOD_OTHER = 'other'
-    METHOD_CHOICES = [
+    CASH_METHOD_CHOICES = [
         (METHOD_WECHAT, '微信'),
         (METHOD_ALIPAY, '支付宝'),
         (METHOD_BANK, '银行卡'),
         (METHOD_OTHER, '其他'),
     ]
+    METHOD_CHOICES = CASH_METHOD_CHOICES + [(METHOD_DIAMONDS, '提现为钻石')]
 
     withdrawal_no = models.CharField(max_length=32, unique=True, db_index=True)
     player = models.ForeignKey('players.Player', on_delete=models.PROTECT, related_name='withdrawals')
@@ -256,8 +258,32 @@ class Withdrawal(models.Model):
         verbose_name_plural = '提现申请'
         ordering = ['-created_at']
 
+    def get_status_display(self):
+        if self.payment_method == self.METHOD_DIAMONDS and self.status == self.STATUS_PAID:
+            return '已兑换'
+        return dict(self.STATUS_CHOICES).get(self.status, self.status)
+
     def __str__(self):
         return f'{self.withdrawal_no} - {self.player.name} - {self.amount}'
+
+
+class DiamondWithdrawalReceipt(models.Model):
+    """Committed exchange result; UUID and ledger are claimed exactly once."""
+    request_id = models.UUIDField(unique=True)
+    withdrawal = models.OneToOneField(Withdrawal, on_delete=models.PROTECT, related_name='diamond_receipt')
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    target_profile = models.ForeignKey('accounts.ClientProfile', on_delete=models.PROTECT)
+    client_ledger = models.OneToOneField('wallet.ClientWalletLedger', on_delete=models.PROTECT)
+    diamond_amount = models.PositiveBigIntegerField()
+    diamond_balance_after = models.DecimalField(max_digits=12, decimal_places=1)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'diamond_withdrawal_receipts'
+        constraints = [
+            models.CheckConstraint(check=models.Q(diamond_amount__gte=1), name='diamond_receipt_amount_positive'),
+            models.CheckConstraint(check=models.Q(diamond_balance_after__gte=0), name='diamond_receipt_balance_nonnegative'),
+        ]
 
 
 class WithdrawalAllocation(models.Model):

@@ -74,7 +74,7 @@ class StaticCompositionPricingTests(TestCase):
             price=50,
             product_id='composition_gold_50',
         )
-        self.sku_public = self.make_sku(signature=[], price=30, product_id='composition_public_30')
+        self.sku_public = self.make_sku(signature=[], price=30, product_id='c_public_30')
 
     def make_player(self, username, name, player_type):
         user = User.objects.create_user(username=username)

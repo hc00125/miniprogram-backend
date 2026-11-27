@@ -77,7 +77,7 @@ def mark_withdrawals_paid_batch(
     admin_note='',
     proof_url='',
 ):
-    valid_methods = {value for value, _ in Withdrawal.METHOD_CHOICES}
+    valid_methods = {value for value, _ in Withdrawal.CASH_METHOD_CHOICES}
     if payment_method not in valid_methods:
         raise ValidationError({'payment_method': '付款方式不正确'})
 

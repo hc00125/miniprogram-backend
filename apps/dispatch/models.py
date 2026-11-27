@@ -54,3 +54,30 @@ class DispatchReceipt(models.Model):
         verbose_name = '线下收款派单记录'
         verbose_name_plural = verbose_name
 
+
+class TargetedDispatch(models.Model):
+    order = models.OneToOneField('orders.Order', on_delete=models.PROTECT, related_name='targeted_dispatch')
+    listing = models.ForeignKey('players.PlayerServiceListing', on_delete=models.PROTECT)
+    snapshot = models.JSONField(default=dict)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class OfflineRefund(models.Model):
+    """Manual obligation/receipt ONLY; never a payment-provider instruction."""
+    order = models.OneToOneField('orders.Order', on_delete=models.PROTECT, related_name='offline_refund')
+    receipt = models.OneToOneField(DispatchReceipt, on_delete=models.PROTECT)
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    reason = models.CharField(max_length=300)
+    status = models.CharField(max_length=12, default='pending', choices=[('pending','待线下退款'),('completed','已人工退线下款')])
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, related_name='offline_refunds_created')
+    created_at = models.DateTimeField(auto_now_add=True)
+    completed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, related_name='offline_refunds_completed')
+    completed_at = models.DateTimeField(null=True)
+    completion_note = models.CharField(max_length=300, default='', blank=True)
+    completion_operation = models.OneToOneField('staff_console.Operation', on_delete=models.PROTECT, null=True)
+
+    class Meta:
+        constraints = [models.CheckConstraint(check=models.Q(amount__gt=0), name='offline_refund_positive'),
+            models.CheckConstraint(check=(models.Q(status='pending',completed_at__isnull=True,completed_by__isnull=True,completion_operation__isnull=True)
+                | models.Q(status='completed',completed_at__isnull=False,completed_by__isnull=False,completion_operation__isnull=False)), name='offline_refund_completion_consistent')]
+

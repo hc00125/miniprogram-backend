@@ -13,7 +13,7 @@ def eligible_players():
     return Player.objects.filter(
         **archive_filter(Player), status=Player.STATUS_APPROVED, is_publicly_visible=True,
         user__is_active=True,
-        user_id__in=ClientProfile.objects.filter(account_status=ClientProfile.ACCOUNT_STATUS_ACTIVE).values('user_id'),
+        user_id__in=ClientProfile.objects.filter(account_status=ClientProfile.ACCOUNT_STATUS_ACTIVE, player_removed=False).values('user_id'),
     )
 
 

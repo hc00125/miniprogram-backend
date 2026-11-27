@@ -1,13 +1,15 @@
 import hashlib
 import logging
+import re
 from decimal import Decimal
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
 from apps.payments.models import Payment, Refund
-from apps.payments.virtualpay import exchange_code_for_session, virtual_env
+from apps.payments.virtualpay import VirtualPaymentAPIError, exchange_code_for_session, virtual_env
 from apps.payments.xpay_user import user_xpay_post
 
 from .diamonds import (
@@ -19,6 +21,10 @@ from .diamonds import (
     yuan_to_coin_units,
 )
 from .models import ClientWalletLedger, RechargeOrder
+from .coin_refund_resolution import (
+    MANUAL_RESOLUTION_KEY, STAFF_HANDOFF_KEY, CoinRefundReviewRequired,
+    is_manually_managed, coin_refund_payment_lock,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -277,7 +283,8 @@ def has_pending_coin_refunds(profile):
     ).only('notify_payload')
     for refund in queryset.iterator():
         payload = dict(refund.notify_payload or {})
-        if _refund_coin_units(payload) > 0 and payload.get('wechat_coin_refund_status') != 'succeeded':
+        if (_refund_coin_units(payload) > 0 and payload.get('wechat_coin_refund_status') != 'succeeded'
+                and not is_manually_managed(payload)):
             return True
     return False
 
@@ -288,7 +295,26 @@ def _mark_local_refund_coin_synced(refund, payload, response, remote_order_id, *
     payload['wechat_coin_remote_refund_order_id'] = remote_order_id
     if reused_remote_refund:
         payload['wechat_coin_refund_reused_remote_full_cancel'] = True
+    if 'wechat_coin_refund_review' in payload:
+        payload['wechat_coin_refund_review'] = {
+            **payload['wechat_coin_refund_review'], 'status': 'resolved_by_wechat'}
     Refund.objects.filter(pk=refund.pk).update(notify_payload=payload)
+
+
+def _record_coin_refund_review(refund, error):
+    # Keep only the provider's numeric code and diagnostic request identifier.
+    match = re.search(r'\brid:\s*([A-Za-z0-9-]+)', str(error))
+    with transaction.atomic():
+        current = Refund.objects.select_for_update().get(pk=refund.pk)
+        payload = dict(current.notify_payload or {})
+        if payload.get('wechat_coin_refund_status') == 'succeeded':
+            return
+        payload['wechat_coin_refund_review'] = {
+            'status': 'required', 'wechat_code': error.code,
+            'rid': match.group(1) if match else None,
+            'recorded_at': timezone.now().isoformat(),
+        }
+        Refund.objects.filter(pk=current.pk).update(notify_payload=payload)
 
 
 def sync_pending_coin_refunds(profile, session_key, user_ip='127.0.0.1'):
@@ -311,63 +337,80 @@ def sync_pending_coin_refunds(profile, session_key, user_ip='127.0.0.1'):
     from .checkout_refund import sync_checkout_refunds
     synced = sync_checkout_refunds(profile, session_key)
     for refund in queryset.iterator():
-        payload = dict(refund.notify_payload or {})
-        if payload.get('checkout_refund_id'):
-            continue  # Sole owner is the durable combined refund intent.
-        refund_units = _refund_coin_units(payload)
-        if refund_units <= 0 or payload.get('wechat_coin_refund_status') == 'succeeded':
-            continue
+        with coin_refund_payment_lock(refund.payment_id):
+            refund = Refund.objects.get(pk=refund.pk)
+            payload = dict(refund.notify_payload or {})
+            if is_manually_managed(payload):
+                continue
+            if payload.get('checkout_refund_id'):
+                continue  # Sole owner is the durable combined refund intent.
+            refund_units = _refund_coin_units(payload)
+            if refund_units <= 0 or payload.get('wechat_coin_refund_status') == 'succeeded':
+                continue
 
-        payment = Payment.objects.filter(pk=refund.payment_id).only(
-            'id', 'payment_no', 'notify_payload'
-        ).first()
-        if not payment:
-            continue
-        payment_payload = dict(payment.notify_payload or {})
-        pay_order_id = str(payment_payload.get('wechat_coin_order_id') or '')
-        total_units = _payment_coin_units(payment_payload)
-        if not pay_order_id or total_units <= 0:
-            continue
+            # The provider cancels the entire original spend. A staff-owned
+            # share must not be returned again via a sibling refund either.
+            if Refund.objects.filter(payment_id=refund.payment_id).filter(
+                    Q(**{'notify_payload__' + MANUAL_RESOLUTION_KEY + '__status': 'resolved'})
+                    | Q(**{'notify_payload__' + STAFF_HANDOFF_KEY + '__status__in':
+                           ['pending', 'completed']})).exists():
+                raise CoinRefundReviewRequired('原扣币单已人工接管，其余退款需人工核对')
 
-        remote_order_id = str(
-            payment_payload.get(REMOTE_REFUND_ORDER_ID_KEY)
-            or _coin_remote_refund_order_id(payment, pay_order_id)
-        )
+            payment = Payment.objects.filter(pk=refund.payment_id).only(
+                'id', 'payment_no', 'notify_payload'
+            ).first()
+            if not payment:
+                continue
+            payment_payload = dict(payment.notify_payload or {})
+            pay_order_id = str(payment_payload.get('wechat_coin_order_id') or '')
+            total_units = _payment_coin_units(payment_payload)
+            if not pay_order_id or total_units <= 0:
+                continue
 
-        if payment_payload.get(REMOTE_REFUND_STATUS_KEY) == 'succeeded':
+            remote_order_id = str(
+                payment_payload.get(REMOTE_REFUND_ORDER_ID_KEY)
+                or _coin_remote_refund_order_id(payment, pay_order_id)
+            )
+
+            if payment_payload.get(REMOTE_REFUND_STATUS_KEY) == 'succeeded':
+                _mark_local_refund_coin_synced(
+                    refund,
+                    payload,
+                    payment_payload.get('wechat_coin_remote_refund_response') or {'reused': True},
+                    remote_order_id,
+                    reused_remote_refund=True,
+                )
+                synced += 1
+                continue
+
+            try:
+                response = user_xpay_post('/xpay/cancel_currency_pay', {
+                    'openid': profile.openid,
+                    'env': virtual_env(),
+                    'user_ip': user_ip or '127.0.0.1',
+                    'pay_order_id': pay_order_id,
+                    'order_id': remote_order_id,
+                    'amount': total_units,
+                }, session_key, extra_success_codes={XPAY_ALREADY_REFUNDED_CODE})
+            except VirtualPaymentAPIError as exc:
+                if exc.code == 268490002:
+                    _record_coin_refund_review(refund, exc)
+                raise
+
+            payment_payload[REMOTE_REFUND_STATUS_KEY] = 'succeeded'
+            payment_payload[REMOTE_REFUND_ORDER_ID_KEY] = remote_order_id
+            payment_payload['wechat_coin_remote_refund_amount_units'] = total_units
+            payment_payload['wechat_coin_remote_refund_response'] = response
+            payment_payload['wechat_coin_remote_refunded_at'] = timezone.now().isoformat()
+            Payment.objects.filter(pk=payment.pk).update(notify_payload=payment_payload)
+
             _mark_local_refund_coin_synced(
                 refund,
                 payload,
-                payment_payload.get('wechat_coin_remote_refund_response') or {'reused': True},
+                response,
                 remote_order_id,
-                reused_remote_refund=True,
             )
             synced += 1
-            continue
-
-        response = user_xpay_post('/xpay/cancel_currency_pay', {
-            'openid': profile.openid,
-            'env': virtual_env(),
-            'user_ip': user_ip or '127.0.0.1',
-            'pay_order_id': pay_order_id,
-            'order_id': remote_order_id,
-            'amount': total_units,
-        }, session_key, extra_success_codes={XPAY_ALREADY_REFUNDED_CODE})
-
-        payment_payload[REMOTE_REFUND_STATUS_KEY] = 'succeeded'
-        payment_payload[REMOTE_REFUND_ORDER_ID_KEY] = remote_order_id
-        payment_payload['wechat_coin_remote_refund_amount_units'] = total_units
-        payment_payload['wechat_coin_remote_refund_response'] = response
-        payment_payload['wechat_coin_remote_refunded_at'] = timezone.now().isoformat()
-        Payment.objects.filter(pk=payment.pk).update(notify_payload=payment_payload)
-
-        _mark_local_refund_coin_synced(
-            refund,
-            payload,
-            response,
-            remote_order_id,
-        )
-        synced += 1
     return synced
 
 

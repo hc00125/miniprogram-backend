@@ -38,6 +38,10 @@ class IsApprovedPlayer(BasePermission):
         player = current_player(request.user)
         if not player:
             return False
+        from apps.accounts.player_eligibility import player_is_eligible
+        if not player_is_eligible(player):
+            self.message = '陪玩资格已移除或尚未重新审核'
+            return False
         if player.status == Player.STATUS_PENDING:
             self.message = '陪玩师申请审核中'
             return False
@@ -48,3 +52,14 @@ class IsApprovedPlayer(BasePermission):
             self.message = '陪玩师账号已禁用'
             return False
         return player.status == Player.STATUS_APPROVED
+
+
+class IsPlayerHistory(IsApprovedPlayer):
+    """Preserve owned ongoing service / history / settlement after removal."""
+    def has_permission(self, request, view):
+        player = current_player(request.user)
+        if player and player.user_id:
+            from apps.accounts.models import ClientProfile
+            if ClientProfile.objects.filter(user_id=player.user_id, player_removal_review_after__isnull=False).exists():
+                return True
+        return super().has_permission(request, view)

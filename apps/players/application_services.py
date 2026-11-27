@@ -43,6 +43,10 @@ def player_name_conflict_message(name, *, exclude_user_id=None, include_applicat
     return ''
 
 
+from apps.common.gift_opening import gift_opening_write
+
+
+@gift_opening_write()
 @transaction.atomic
 def approve_player_application(application, reviewer, *, player_type=None, remark=None):
     """原子化完成审批：先确保正式陪玩档案成功，再同步申请和客户状态。
@@ -69,6 +73,10 @@ def approve_player_application(application, reviewer, *, player_type=None, remar
         .get(pk=application.pk)
     )
 
+    profile = ClientProfile.objects.select_for_update().get(user_id=locked.user_id)
+    if profile.player_removed or (profile.player_removal_review_after and (locked.submitted_at <= profile.player_removal_review_after or locked.status != 'pending')):
+        raise PlayerApplicationApprovalError('陪玩已移除，解除后必须重新提交申请审核')
+
     selected_type = player_type or application.player_type or locked.player_type
     if not selected_type:
         raise PlayerApplicationApprovalError('请选择陪玩类型')
@@ -83,6 +91,7 @@ def approve_player_application(application, reviewer, *, player_type=None, remar
     if conflict:
         raise PlayerApplicationApprovalError(conflict)
 
+    ClientProfile.objects.filter(pk=profile.pk).update(player_status='approved')
     defaults = {
         'name': source_values['name'],
         'player_type': selected_type,

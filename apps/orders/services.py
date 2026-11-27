@@ -128,9 +128,9 @@ def is_targeted_product(package):
 
 def validate_targeted_product(package):
     """Validate a one-person product without trusting any player id from the client."""
-    from apps.players.archive import ensure_new_business
-    ensure_new_business([package.owner_player_id])
     player = package.owner_player
+    from apps.accounts.player_eligibility import ensure_player_eligible
+    ensure_player_eligible(player)
     if not player:
         raise ValidationError({'detail': '该陪玩师商品未配置所属陪玩师，暂时无法下单'})
     if package.player_count != 1:
@@ -241,6 +241,13 @@ def create_order(validated_data, user=None, allow_existing_active=False, _defer_
     if previous is not None:
         return previous
     plan = build_order_plan(validated_data)
+    from apps.accounts.player_eligibility import ensure_player_eligible
+    from apps.players.models import Player
+    recipient_ids = {p.pk for p in plan['designated_player_objects']}
+    if plan['target_player']:
+        recipient_ids.add(plan['target_player'].pk)
+    for recipient in Player.objects.select_for_update(no_key=True).filter(pk__in=recipient_ids).order_by('pk'):
+        ensure_player_eligible(recipient)
     order_items, first_item, package, spec = (plan[k] for k in ('order_items', 'first_item', 'package', 'spec'))
     targeted_order, target_player, required_players = (plan[k] for k in ('targeted_order', 'target_player', 'required_players'))
     designated_player_objects, designated_player_ids = (plan[k] for k in ('designated_player_objects', 'designated_player_ids'))
@@ -251,7 +258,14 @@ def create_order(validated_data, user=None, allow_existing_active=False, _defer_
     customer = context.get('customer')
     if customer is None and getattr(user, 'is_authenticated', False):
         customer = Customer.objects.filter(user_id=user.pk).first()
+    commission = {}
+    if len(order_items) > 1 and package.product_type == 'normal' and not package.requires_escort_qualification:
+        from apps.earnings.commission_policy import source_snapshot, common_rate
+        sources = [source_snapshot(item['package'], item['spec'], kind='revenue', amount=str(item['amount'])) for item in order_items]
+        commission['commission_sources_snapshot'] = sources
+        commission['commission_rate_snapshot'] = common_rate(sources)
     order = Order.objects.create(
+        **commission,
         source=context.get('source', Order.SOURCE_SELF),
         customer=customer,
         created_by=context.get('created_by', user if getattr(user, 'is_authenticated', False) else None),
@@ -391,7 +405,11 @@ def remaining_type_slots(order):
             open_count = max(0, count - filled)
 
         if open_count:
-            remaining.append({'type_id': type_id, 'count': open_count, 'source': item.get('source')})
+            row={'type_id': type_id, 'count': open_count, 'source': item.get('source')}
+            if order.staff_custom_snapshot:
+                frozen=next((r for r in order.staff_custom_snapshot['qualification_snapshot'] if r['type_id']==type_id),None)
+                if frozen is not None: row['minimum_priority']=frozen['minimum_priority']
+            remaining.append(row)
     return remaining
 
 
@@ -404,7 +422,8 @@ def can_player_grab_order(order, player):
 
 def can_player_grab_order_readonly(order, player):
     """Same slot predicate without lazy expiry writes (navigation/outbox reads)."""
-    if player.is_archived:
+    from apps.accounts.player_eligibility import player_is_eligible
+    if not player_is_eligible(player):
         return False
     if order.fulfillment_mode == Order.FULFILLMENT_MODE_TARGETED:
         return False
@@ -424,7 +443,8 @@ def can_player_grab_order_readonly(order, player):
 
     for item in type_slots:
         player_type = PlayerType.objects.filter(id=item['type_id']).first()
-        if player_type and player.player_type.priority >= player_type.priority:
+        threshold=item.get('minimum_priority',player_type.priority if player_type else None)
+        if threshold is not None and player.player_type.priority >= threshold:
             return True
     return public_slots > 0
 
@@ -433,8 +453,9 @@ def assign_designated_slot(order, player):
     eligible = []
     for item in remaining_type_slots(order):
         player_type = PlayerType.objects.filter(id=item.get('type_id')).first()
-        if player_type and player.player_type.priority >= player_type.priority:
-            eligible.append((int(player_type.priority or 0), item.get('type_id')))
+        threshold=item.get('minimum_priority',player_type.priority if player_type else None)
+        if threshold is not None and player.player_type.priority >= threshold:
+            eligible.append((int(threshold or 0), item.get('type_id')))
     if not eligible:
         return False, None
     _, designated_type_id = max(eligible, key=lambda value: value[0])
@@ -444,9 +465,22 @@ def assign_designated_slot(order, player):
 @transaction.atomic
 @order_event_boundary
 def grab_order(order_no, player, operator=None):
-    from apps.players.archive import ensure_new_business
-    player = ensure_new_business([player.pk])[0]
     order = Order.objects.select_for_update(of=('self',)).select_related('package', 'addon').get(order_no=order_no)
+    from apps.players.models import Player
+    from apps.accounts.player_eligibility import ensure_player_eligible
+    player = Player.objects.select_for_update(no_key=True).get(pk=player.pk)
+    ensure_player_eligible(player)
+    if order.staff_custom_snapshot:
+        from apps.players.models import Player
+        from apps.accounts.access import account_restriction_payload
+        from .discipline import discipline_block_reason
+        player=Player.objects.select_for_update(of=('self',),no_key=True).select_related('user','player_type').get(pk=player.pk)
+        if (not player.user_id or not player.user.is_active or account_restriction_payload(player.user)
+                or player.status!=Player.STATUS_APPROVED or not player.can_accept_orders or not player.is_online
+                or not player.player_type_id or not player.player_type.is_active):
+            raise ValidationError({'detail':'陪玩账户、审核、在线、档位或接单资格已变化'})
+        blocked=discipline_block_reason(player)
+        if blocked:raise ValidationError({'detail':blocked})
     if order.surcharge_guarded:
         from .surcharge_lifecycle import paid_sources
         paid_sources(order)
@@ -469,7 +503,9 @@ def grab_order(order_no, player, operator=None):
     is_designated, designated_type_id = assign_designated_slot(order, player)
     from .surcharge_lifecycle import lineup_write
     with lineup_write(order):
-        OrderPlayer.objects.create(order=order, player=player, is_designated=is_designated, designated_type_id=designated_type_id)
+        member = OrderPlayer.objects.create(order=order, player=player, is_designated=is_designated, designated_type_id=designated_type_id)
+        from .staff_roster import register_native_join
+        register_native_join(order, member)
     player.total_orders = (player.total_orders or 0) + 1
     player.save(update_fields=['total_orders'])
     return finalize_lineup_if_full(order, operator)
@@ -498,15 +534,18 @@ def start_timer(order, player, operator=None):
     order.status = Order.STATUS_IN_PROGRESS
     order.start_time = now
     order.timer_started_at = now
+    order.auto_completion_eligible = True
     order.end_time = None
     order.duration_minutes = None
     order.paused_duration = 0
     order.is_paused = False
     order.last_paused_at = None
     order.save(update_fields=[
-        'status', 'start_time', 'timer_started_at', 'end_time', 'duration_minutes',
+        'status', 'start_time', 'timer_started_at', 'auto_completion_eligible', 'end_time', 'duration_minutes',
         'paused_duration', 'is_paused', 'last_paused_at',
     ])
+    from .staff_roster_models import StaffServiceSegment
+    StaffServiceSegment.objects.filter(order=order, end_seconds__isnull=True, started_at__isnull=True).update(started_at=now)
     OrderStatusLog.objects.create(
         order=order,
         from_status=old_status,
@@ -517,7 +556,9 @@ def start_timer(order, player, operator=None):
     return order
 
 
+@transaction.atomic
 def pause_order(order):
+    order = Order.objects.select_for_update().get(pk=order.pk)
     if order.status != Order.STATUS_IN_PROGRESS or not order.timer_started_at:
         raise ValidationError({'detail': '计时未开始'})
     if order.is_paused:
@@ -528,7 +569,9 @@ def pause_order(order):
     return order
 
 
+@transaction.atomic
 def resume_order(order):
+    order = Order.objects.select_for_update().get(pk=order.pk)
     if order.status != Order.STATUS_IN_PROGRESS or not order.timer_started_at:
         raise ValidationError({'detail': '计时未开始'})
     if not order.is_paused:
@@ -546,6 +589,7 @@ def resume_order(order):
 def complete_order(order, player, operator=None):
     ensure_order_player(order, player)
     order = Order.objects.select_for_update().get(pk=order.pk)
+    ensure_order_player(order, player)
     if order.order_type != Order.ORDER_TYPE_NORMAL:
         raise ValidationError({'detail': '续单不单独完成'})
     if order.status != Order.STATUS_IN_PROGRESS:
@@ -554,6 +598,8 @@ def complete_order(order, player, operator=None):
         raise ValidationError({'detail': '当前还有待支付续单，请先完成或取消续单后再结束服务'})
 
     op = order.order_players.get(player=player)
+    from .staff_roster import close_member_segment
+    close_member_segment(order, op, timezone.now())
     op.status = '已完成'
     from .surcharge_lifecycle import lineup_write
     with lineup_write(order):

@@ -6,6 +6,7 @@ from rest_framework.response import Response
 from apps.common.content_security import SCENE_SOCIAL, ensure_texts_safe, user_openid
 
 from .listing_orders import create_listing_order
+from .listing_eligibility import reservation_retry
 from .serializers import OrderCreateSerializer
 
 
@@ -31,7 +32,8 @@ def create_order(request):
         scene=SCENE_SOCIAL,
     )
 
-    order = create_listing_order(serializer.validated_data, listing_id, request.user)
+    with reservation_retry():
+        order = create_listing_order(serializer.validated_data, listing_id, request.user)
     return Response({
         'order_no': order.order_no,
         'status': order.status,

@@ -10,7 +10,7 @@ class WithdrawalPayoutBatch(models.Model):
     batch_no = models.CharField(max_length=40, unique=True, db_index=True, verbose_name='系统付款批次号')
     payment_method = models.CharField(
         max_length=20,
-        choices=Withdrawal.METHOD_CHOICES,
+        choices=Withdrawal.CASH_METHOD_CHOICES,
         default=Withdrawal.METHOD_WECHAT,
         verbose_name='实际付款方式',
     )

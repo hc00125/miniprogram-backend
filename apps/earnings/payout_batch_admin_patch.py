@@ -20,7 +20,7 @@ class BatchApproveForm(forms.Form):
 
 
 class BatchPayoutForm(forms.Form):
-    payment_method = forms.ChoiceField(label='实际付款方式', choices=Withdrawal.METHOD_CHOICES)
+    payment_method = forms.ChoiceField(label='实际付款方式', choices=Withdrawal.CASH_METHOD_CHOICES)
     external_transfer_no = forms.CharField(
         label='外部转账批次号',
         required=False,

@@ -11,24 +11,18 @@ from apps.payments.models import VirtualProductBinding
 from apps.players.models import Player, PlayerServiceListing
 
 from .services import build_order_note, generate_order_no, normalize_order_items
+from apps.common.gift_opening import gift_opening_write
+from .listing_eligibility import locked_listing
 
 
+@gift_opening_write()
 @transaction.atomic
-def create_listing_order(validated_data, listing_id, user=None):
+def create_listing_order(validated_data, listing_id, user=None, *, source_context=None):
     """Create a targeted order without making the shared package player-owned."""
     if validated_data.get('surcharge_diamonds', 0):
         raise ValidationError({'code': 'SURCHARGE_DESIGNATED_FLOW_UNAVAILABLE',
             'detail': '指定邀请流程尚未接入整单加价'})
-    from apps.players.archive import ensure_new_business
-    player_id = PlayerServiceListing.objects.filter(pk=listing_id).values_list('player_id', flat=True).first()
-    ensure_new_business([player_id])
-    listing = (
-        PlayerServiceListing.objects
-        .select_for_update(of=('self',))
-        .select_related('player__player_type', 'player__user__client_profile', 'spec__package')
-        .filter(pk=listing_id)
-        .first()
-    )
+    listing = locked_listing(listing_id)
     if not listing:
         raise ValidationError({'detail': '陪玩师服务已下架或不存在，请重新选择'})
     if listing.status != PlayerServiceListing.STATUS_APPROVED or not listing.is_available:
@@ -65,7 +59,7 @@ def create_listing_order(validated_data, listing_id, user=None):
         is_active=True,
         goods_price_fen=expected_unit_fen,
     ).exists()
-    if not has_payment_binding:
+    if not has_payment_binding and not source_context:
         raise ValidationError({'detail': '该共享规格的微信虚拟道具绑定已失效，请联系管理员处理'})
 
     total_price = money(sum((item['amount'] for item in order_items), Decimal('0')))
@@ -86,13 +80,14 @@ def create_listing_order(validated_data, listing_id, user=None):
         boss_note=build_order_note(validated_data.get('boss_note'), order_items),
         total_price_per_hour=first_item['unit_price'],
         total_amount=total_price,
-        status=Order.STATUS_PENDING_PAYMENT,
+        status=Order.STATUS_WAITING if source_context else Order.STATUS_PENDING_PAYMENT,
         is_custom=package.is_custom,
         booked_hours=booked_hours,
         order_type=Order.ORDER_TYPE_NORMAL,
         fulfillment_mode=Order.FULFILLMENT_MODE_TARGETED,
         target_player=player,
         target_player_name_snapshot=player.name,
+        **(source_context or {}),
     )
 
     for item in order_items:

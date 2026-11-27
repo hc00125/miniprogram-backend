@@ -515,3 +515,4 @@ class PatronageHTTPTests(TransactionTestCase):
         replay = self.client.post('/api/patronage/purchases/', payload, format='json')
         self.assertEqual(replay.data, response.data)
         self.assertEqual(WalletSpendAttempt.objects.count(), 1)
+

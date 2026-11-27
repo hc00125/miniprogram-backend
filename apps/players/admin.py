@@ -7,25 +7,38 @@ from django.utils import timezone
 from apps.accounts.models import ClientProfile
 from apps.catalog.models import PlayerType
 
-from .archive_admin import ArchiveFilter, PlayerArchiveAdminMixin
 from .approval import approve_player_application, validate_player_name_available
 from .models import Player, PlayerApplication, PlayerProfileUpdateRequest
 
 
+class PlayerRemovalFilter(admin.SimpleListFilter):
+    title = '陪玩移除状态'
+    parameter_name = 'player_removal'
+
+    def lookups(self, request, model_admin):
+        return [('removed', '仅已移除'), ('all', '包含已移除（历史查询）')]
+
+    def queryset(self, request, queryset):
+        if self.value() == 'all':
+            return queryset
+        if self.value() == 'removed':
+            return queryset.filter(user__client_profile__player_removed=True)
+        return queryset.exclude(user__client_profile__player_removed=True)
+
+
 @admin.register(Player)
-class PlayerAdmin(PlayerArchiveAdminMixin, admin.ModelAdmin):
+class PlayerAdmin(admin.ModelAdmin):
     list_display = [
         'id', 'name', 'player_type', 'minimum_designated_player_type', 'status', 'is_online', 'is_publicly_visible',
         'can_accept_orders', 'can_be_designated', 'can_withdraw', 'has_audio_intro',
         'total_orders', 'created_at',
     ]
     list_filter = [
-        ArchiveFilter, 'status', 'is_online', 'is_publicly_visible', 'can_accept_orders',
+        PlayerRemovalFilter, 'status', 'is_online', 'is_publicly_visible', 'can_accept_orders',
         'can_be_designated', 'can_withdraw', 'player_type', 'minimum_designated_player_type',
     ]
     search_fields = ['name', 'contact_wechat', 'audio_intro_url', 'audio_intro_title']
     fieldsets = (
-        ('移除记录', {'fields': ('is_archived', 'archived_at', 'archived_by', 'archive_reason', 'archived_name')}),
         ('基础信息', {
             'fields': ('user', 'name', 'player_type', 'minimum_designated_player_type', 'status', 'is_online', 'contact_wechat', 'bio'),
             'description': '“陪玩类型”表示实际能力与接单资格；“最低指定计费类型”只决定老板点名指定时该名额的最低价格，留空则按陪玩自身类型计费。',
@@ -47,7 +60,7 @@ class PlayerAdmin(PlayerArchiveAdminMixin, admin.ModelAdmin):
             'classes': ('collapse',),
         }),
     )
-    readonly_fields = ['created_at', 'updated_at', 'is_archived', 'archived_at', 'archived_by', 'archive_reason', 'archived_name']
+    readonly_fields = ['created_at', 'updated_at']
 
     @admin.display(description='音频介绍')
     def has_audio_intro(self, obj):
@@ -133,6 +146,12 @@ class PlayerApplicationAdminForm(forms.ModelForm):
             self.add_error('user', '申请未绑定用户，不能通过审核')
             return cleaned
 
+        profile = ClientProfile.objects.filter(user=user).first()
+        persisted = PlayerApplication.objects.filter(pk=self.instance.pk).first() if self.instance.pk else None
+        if profile and (profile.player_removed or (profile.player_removal_review_after and persisted and (persisted.submitted_at <= profile.player_removal_review_after or persisted.status != 'pending'))):
+            self.add_error('status', '陪玩已移除；解除后须使用新提交的待审申请重新审核')
+            return cleaned
+
         try:
             cleaned['name'] = validate_player_name_available(
                 cleaned.get('name'),
@@ -199,8 +218,14 @@ class PlayerApplicationAdmin(admin.ModelAdmin):
             # 单条审批也必须和正式陪玩创建处于同一事务，避免只保存 approved 状态。
             from apps.common.gift_opening import gift_opening_write
             with gift_opening_write():
+                # Preserve the persisted review state until the shared approval service
+                # validates it; saving the requested 'approved' first defeats re-review.
+                obj.status = PlayerApplication.objects.filter(pk=obj.pk).values_list('status', flat=True).first() or PlayerApplication.STATUS_PENDING
                 super().save_model(request, obj, form, change)
-                approve_player_application(obj.pk, request.user)
+                _, approved = approve_player_application(obj.pk, request.user)
+                obj.status = approved.status
+                obj.reviewed_at = approved.reviewed_at
+                obj.reviewed_by = approved.reviewed_by
             return
 
         super().save_model(request, obj, form, change)

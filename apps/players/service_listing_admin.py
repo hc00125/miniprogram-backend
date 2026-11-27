@@ -2,6 +2,7 @@ from django.contrib import admin
 from django.utils import timezone
 
 from .models import PlayerServiceListing
+from apps.common.gift_opening import gift_opening_write
 
 
 @admin.register(PlayerServiceListing)
@@ -20,6 +21,7 @@ class PlayerServiceListingAdmin(admin.ModelAdmin):
     def package_name(self, obj):
         return obj.spec.package.name
 
+    @gift_opening_write()
     def save_model(self, request, obj, form, change):
         if change and 'status' in form.changed_data:
             obj.reviewed_by = request.user
@@ -32,8 +34,9 @@ class PlayerServiceListingAdmin(admin.ModelAdmin):
         super().save_model(request, obj, form, change)
 
     @admin.action(description='审核通过并上架')
+    @gift_opening_write()
     def approve_listings(self, request, queryset):
-        count = queryset.update(
+        count = queryset.exclude(player__user__client_profile__player_removed=True).filter(player__status='approved').update(
             status=PlayerServiceListing.STATUS_APPROVED,
             is_available=True,
             rejection_reason='',

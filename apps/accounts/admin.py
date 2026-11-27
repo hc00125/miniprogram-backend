@@ -234,17 +234,27 @@ class ClientProfileAdmin(admin.ModelAdmin):
     list_display = [
         'id', 'nickname', 'openid', 'account_status', 'account_suspended_until',
         'vip_tier', 'cumulative_consumption', 'vip_kook_room_status',
-        'player_status', 'created_at',
+        'player_status', 'player_removed', 'player_removal_entry', 'created_at',
     ]
     search_fields = ['nickname', 'openid', 'user__username', 'vip_kook_room__kook_room_number']
     list_filter = ['account_status', 'vip_tier', 'player_status', 'created_at']
     list_select_related = ['vip_tier', 'user', 'account_restricted_by']
     readonly_fields = [
+        'player_removed', 'player_removal_reason', 'player_removal_operation_id', 'player_removal_review_after', 'player_removal_entry',
         'cumulative_consumption', 'vip_tier', 'vip_updated_at',
         'account_restricted_at', 'account_restricted_by',
         'created_at', 'updated_at',
     ]
     actions = ['refresh_vip_display', 'ensure_client_wallets']
+
+    @admin.display(description='陪玩资格处置')
+    def player_removal_entry(self, obj):
+        from django.utils.html import format_html
+        return format_html('<a href="/admin/accounts/clientprofile/player-removals/">移除 / 恢复陪玩（独立权限）</a>')
+
+    def player_removals_view(self, request):
+        from apps.staff_console.auth import index
+        return index(request)
 
     @admin.display(description='专属KOOK房间')
     def vip_kook_room_status(self, obj):
@@ -342,6 +352,7 @@ class ClientProfileAdmin(admin.ModelAdmin):
     def get_urls(self):
         urls = super().get_urls()
         custom_urls = [
+            path('player-removals/', self.admin_site.admin_view(self.player_removals_view), name='accounts_player_removals'),
             path(
                 'boss-consumption/',
                 self.admin_site.admin_view(self.boss_consumption_view),

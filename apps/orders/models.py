@@ -4,6 +4,7 @@ from django.conf import settings
 from django.db import models
 from django.db.models import Q
 from django.utils import timezone
+from .staff_roster_fields import ActiveRosterOrderForeignKey
 
 
 class Order(models.Model):
@@ -46,6 +47,7 @@ class Order(models.Model):
 
     SOURCE_SELF = 'self'
     SOURCE_STAFF = 'staff'
+    staff_custom_snapshot = models.JSONField(default=dict, blank=True, editable=False)
     source = models.CharField(max_length=10, choices=[('self', '老板自助'), ('staff', '客服代派')], default='self', db_index=True, editable=False)
     customer = models.ForeignKey('dispatch.Customer', on_delete=models.PROTECT, null=True, blank=True, related_name='orders', editable=False)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='created_service_orders', editable=False)
@@ -70,7 +72,9 @@ class Order(models.Model):
     end_time = models.DateTimeField(blank=True, null=True)
     duration_minutes = models.IntegerField(blank=True, null=True)
     total_amount = models.FloatField(blank=True, null=True)
-    commission_policy = models.CharField(max_length=32, default='standard25-mini16-v1', editable=False)
+    commission_policy = models.CharField(max_length=32, default='product-spec-v1', editable=False)
+    commission_rate_snapshot = models.DecimalField(max_digits=5, decimal_places=2, null=True, editable=False)
+    commission_sources_snapshot = models.JSONField(default=list, editable=False)
     surcharge_guarded = models.BooleanField(default=False, editable=False)
     paid = models.BooleanField(default=False)
     payment_method = models.CharField(max_length=20, blank=True, null=True)
@@ -83,6 +87,7 @@ class Order(models.Model):
     cancel_reason = models.CharField(max_length=200, blank=True, null=True)
     booked_hours = models.FloatField(default=1.0)
     timer_started_at = models.DateTimeField(blank=True, null=True)
+    auto_completion_eligible = models.BooleanField(default=False, editable=False)
     paused_duration = models.IntegerField(default=0)
     is_paused = models.BooleanField(default=False)
     last_paused_at = models.DateTimeField(blank=True, null=True)
@@ -168,31 +173,53 @@ class Order(models.Model):
         verbose_name='指定服务陪玩师名称快照',
     )
 
-    def save(self, *args, **kwargs):
-        from django.db import transaction
-        from apps.players.archive import ensure_new_business
-        with transaction.atomic():
-            old = type(self).objects.filter(pk=self.pk).first() if self.pk else None
-            if old is None:
-                ids = [self.target_player_id]
-                ids.extend(int(value) for value in (self.designated_players or []) if str(value).isdigit())
-                ensure_new_business(ids)
-            elif self.target_player_id and self.target_player_id != old.target_player_id:
-                ensure_new_business([self.target_player_id])
-            return super().save(*args, **kwargs)
-
     class Meta:
         db_table = 'orders'
         verbose_name = '订单'
         verbose_name_plural = '订单列表'
         ordering = ['-created_at']
         constraints = [
+            models.CheckConstraint(check=Q(commission_rate_snapshot__isnull=True) | Q(commission_rate_snapshot__gte=0, commission_rate_snapshot__lte=100), name='order_purchase_commission_0_100'),
             models.UniqueConstraint(
                 fields=['parent_order', 'renewal_index'],
                 condition=Q(parent_order__isnull=False),
                 name='uniq_order_renewal_index',
             ),
         ]
+
+    def save(self, *args, **kwargs):
+        if self._state.adding and self.package_id:
+            from django.core.exceptions import ValidationError
+            internal=self.package.selling_mode=='staff_custom_internal'
+            if internal and (not self.staff_custom_snapshot or self.source!='staff' or self.payment_method!='staff_offline' or not self.paid):
+                raise ValidationError('内部载体只能用于带冻结购买合同的已实收客服定制订单')
+            if self.staff_custom_snapshot and not internal:
+                raise ValidationError('客服定制合同不能冒用商城商品作为成交来源')
+        from apps.earnings.commission_policy import PRODUCT_POLICY, POLICY, freeze_order_purchase
+        old = type(self).objects.filter(pk=self.pk).values('commission_policy', 'commission_rate_snapshot', 'commission_sources_snapshot').first() if self.pk else None
+        if old is not None:
+            self.commission_policy = old['commission_policy']
+            self.commission_rate_snapshot = old['commission_rate_snapshot']
+            self.commission_sources_snapshot = old['commission_sources_snapshot']
+        elif self.parent_order_id:
+            self.commission_policy = self.parent_order.commission_policy
+            self.commission_rate_snapshot = self.parent_order.commission_rate_snapshot
+            self.commission_sources_snapshot = self.parent_order.commission_sources_snapshot
+        elif self.staff_custom_snapshot:
+            # Staff's signed per-order tariff is present before the first save;
+            # guarantee/escort and zero rates must not fall back to catalogue tiers.
+            if self.commission_policy != PRODUCT_POLICY or self.commission_rate_snapshot is None or not self.commission_sources_snapshot:
+                from django.core.exceptions import ValidationError
+                raise ValidationError('定制购买合同缺少冻结抽成来源')
+        elif self.commission_policy == PRODUCT_POLICY:
+            if self.package.product_type == 'normal' and not self.package.requires_escort_qualification:
+                if self.commission_rate_snapshot is None and not self.commission_sources_snapshot:
+                    from apps.catalog.models import PackageSpec
+                    spec = PackageSpec.objects.get(pk=self.spec_id, package_id=self.package_id) if self.spec_id else None
+                    freeze_order_purchase(self, spec)
+            else:
+                self.commission_policy = POLICY
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return self.order_no
@@ -309,7 +336,16 @@ class DesignatedOrderDraft(models.Model):
         return f'草稿#{self.pk} - {self.boss_wechat}'
 
 
+class ActiveOrderPlayerManager(models.Manager):
+    def get_queryset(self):
+        return super().get_queryset().filter(is_active=True)
+
+
 class OrderPlayer(models.Model):
+    # Existing rows remain active. Historical rows are never removed by staff.
+    is_active = models.BooleanField(default=True, editable=False, db_index=True)
+    objects = ActiveOrderPlayerManager()
+    all_objects = models.Manager()
     ROOM_ENTRY_PENDING = 'pending'
     ROOM_ENTRY_CONFIRMED = 'confirmed'
     ROOM_ENTRY_LATE_CONFIRMED = 'late_confirmed'
@@ -323,10 +359,11 @@ class OrderPlayer(models.Model):
         (ROOM_ENTRY_WAIVED, '管理员免除'),
     ]
 
-    order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name='order_players')
+    order = ActiveRosterOrderForeignKey(Order, on_delete=models.CASCADE, related_name='order_players')
     player = models.ForeignKey('players.Player', on_delete=models.CASCADE, related_name='order_players')
     is_designated = models.BooleanField(default=False)
     designated_type_id = models.IntegerField(blank=True, null=True)
+    commission_source_index = models.PositiveSmallIntegerField(null=True, editable=False)
     commission_rate_snapshot = models.DecimalField(max_digits=5, decimal_places=2, null=True, editable=False)
     grab_time = models.DateTimeField(auto_now_add=True)
     status = models.CharField(max_length=20, default='已接单')
@@ -344,23 +381,28 @@ class OrderPlayer(models.Model):
         db_table = 'order_players'
         verbose_name = '订单陪玩'
         verbose_name_plural = '订单陪玩列表'
-        unique_together = [('order', 'player')]
+        base_manager_name = 'all_objects'
+        default_manager_name = 'objects'
+        constraints = [models.UniqueConstraint(fields=['order', 'player'], condition=Q(is_active=True), name='uniq_active_order_player')]
 
     def save(self, *args, **kwargs):
-        from django.db import transaction
-        from apps.players.archive import ensure_new_business
-        with transaction.atomic():
-            old = type(self).objects.filter(pk=self.pk).first() if self.pk else None
-            if old is None or old.player_id != self.player_id:
-                ensure_new_business([self.player_id])
-            if old is None and self.order.commission_policy == 'standard25-mini16-v1':
+        old = type(self).all_objects.filter(pk=self.pk).first() if self.pk else None
+        if old is None and self.order.commission_policy == 'product-spec-v1':
+            from apps.earnings.commission_policy import member_purchase_source
+            self.commission_source_index, self.commission_rate_snapshot = member_purchase_source(self)
+        elif old is None and self.order.commission_policy == 'standard25-mini16-v1':
+            if self.order.parent_order_id:
+                original = type(self).all_objects.filter(order_id=self.order.parent_order_id, player_id=self.player_id).order_by('-is_active', '-id').first()
+                self.commission_rate_snapshot = original.commission_rate_snapshot if original is not None else None
+            else:
                 from apps.earnings.commission_policy import ordinary_rate
                 self.commission_rate_snapshot = ordinary_rate(self.order, self.player)
-            elif old is not None:
-                self.commission_rate_snapshot = old.commission_rate_snapshot
-            if not self.pk and not self.room_join_deadline:
-                self.room_join_deadline = timezone.now() + timedelta(minutes=10)
-            super().save(*args, **kwargs)
+        elif old is not None:
+            self.commission_rate_snapshot = old.commission_rate_snapshot
+            self.commission_source_index = old.commission_source_index
+        if not self.pk and not self.room_join_deadline:
+            self.room_join_deadline = timezone.now() + timedelta(minutes=10)
+        super().save(*args, **kwargs)
 
     def refresh_room_join_status(self, now=None, save=True):
         now = now or timezone.now()
@@ -405,27 +447,6 @@ class OrderDesignation(models.Model):
         constraints = [
             models.UniqueConstraint(fields=['order', 'player'], name='uniq_order_designated_player'),
         ]
-
-    def save(self, *args, **kwargs):
-        from django.db import transaction
-        from apps.players.archive import ensure_new_business
-        confirmed_payment = kwargs.pop('confirmed_payment', None)
-        with transaction.atomic():
-            old = type(self).objects.filter(pk=self.pk).first() if self.pk else None
-            historical_capture = False
-            if confirmed_payment is not None and old is None and self.status == self.STATUS_PENDING:
-                # Narrow bookkeeping exception, never an eligibility/acceptance bypass.
-                # Re-read persisted facts under the same parent lock as payment finalization.
-                from apps.payments.models import Payment
-                order = Order.objects.select_for_update().get(pk=self.order_id)
-                historical_capture = (
-                    order.paid and order.fulfillment_mode == Order.FULFILLMENT_MODE_TARGETED
-                    and order.target_player_id == self.player_id
-                    and Payment.objects.filter(pk=confirmed_payment.pk, order=order, status='paid').exists()
-                )
-            if not historical_capture and (old is None or old.player_id != self.player_id or (old.status != self.status and self.status in ('pending', 'accepted'))):
-                ensure_new_business([self.player_id])
-            super().save(*args, **kwargs)
 
     def __str__(self):
         return f'{self.order.order_no} - {self.player.name} - {self.get_status_display()}'
@@ -512,4 +533,5 @@ class CartItem(models.Model):
         return f'{self.user.username} - {self.package.name} x{self.quantity}'
 
 
+from .staff_roster_models import StaffRosterChange, StaffServiceSegment  # noqa: E402,F401
 from .surcharge_models import OrderSurcharge  # noqa: E402,F401

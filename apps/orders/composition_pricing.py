@@ -86,8 +86,6 @@ def _resolve_players(player_ids, *, family, base_type, required_players):
     if not player_ids:
         return []
 
-    from apps.players.archive import ensure_new_business
-    ensure_new_business(player_ids)
     players = list(
         Player.objects.filter(id__in=player_ids, status=Player.STATUS_APPROVED)
         .select_related('player_type', 'minimum_designated_player_type')
@@ -280,6 +278,17 @@ def quote_composition_for_order(order, *, require_virtual_binding=False):
 def apply_quote_to_order(order, quote):
     """Update in-memory order fields from a quote without triggering legacy pricing."""
     sku = quote['composition_sku']
+    if order._state.adding and order.commission_policy == 'product-spec-v1':
+        from apps.earnings.commission_policy import source_snapshot, common_rate
+        specs = PackageSpec.objects.select_related('package').in_bulk([line['package_spec_id'] for line in quote['lines']])
+        sources = []
+        for line in quote['lines']:
+            spec = specs[line['package_spec_id']]
+            player_ids = line['player_ids'] if line['kind'] == 'designated' else [None] * line['player_count']
+            for player_id in player_ids:
+                sources.append(source_snapshot(spec.package, spec, player_id=player_id, type_id=line['player_type_id']))
+        order.commission_sources_snapshot = sources
+        order.commission_rate_snapshot = common_rate(sources)
     total = _money(quote['total_price_per_hour'])
     order.pricing_mode = Order.PRICING_MODE_COMPOSITION
     order.composition_sku_id = sku.id

@@ -67,7 +67,8 @@ def public_detail(request, player_id):
         return Response({'id': player.pk, 'name': player.archived_name or player.name,
             'is_archived': True, 'status': '已离开', 'is_online': False, 'presence_online': False,
             'can_be_designated': False, 'can_accept_orders': False})
-    if player.status != Player.STATUS_APPROVED or not player.is_publicly_visible:
+    from apps.accounts.player_eligibility import player_is_eligible
+    if not player_is_eligible(player) or not player.is_publicly_visible:
         return Response(unavailable, status=404)
     profile = getattr(player.user, 'client_profile', None) if player.user else None
     if player.user and not player.user.is_active:

@@ -2,6 +2,7 @@ from decimal import Decimal
 
 from django.core.exceptions import ValidationError
 from django.db import models
+from django.core.validators import MinValueValidator, MaxValueValidator
 from django.db.models import Q
 from io import BytesIO
 from PIL import Image
@@ -82,9 +83,11 @@ class Package(models.Model):
 
     SELLING_MODE_PUBLIC = 'public'
     SELLING_MODE_PLAYER_DESIGNATED = 'player_designated'
+    SELLING_MODE_STAFF_CUSTOM_INTERNAL = 'staff_custom_internal'
     SELLING_MODE_CHOICES = [
         (SELLING_MODE_PUBLIC, '普通商城商品'),
         (SELLING_MODE_PLAYER_DESIGNATED, '陪玩师专属商品'),
+        (SELLING_MODE_STAFF_CUSTOM_INTERNAL, '客服定制内部载体'),
     ]
 
     name = models.CharField(max_length=80, verbose_name='商品名称')
@@ -123,6 +126,7 @@ class Package(models.Model):
         verbose_name='装备商品族',
         help_text='将同一装备配置的 1/2/3 人套餐归入同一个商品族，用于指定陪玩组合计价。',
     )
+    commission_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('25.00'), validators=[MinValueValidator(Decimal('0')), MaxValueValidator(Decimal('100'))], verbose_name='普通商品抽成(%)', help_text='仅无规格的普通非护航订单使用；有规格按规格配置，创建订单时冻结。')
     base_price = models.FloatField(verbose_name='基础价')
     original_price = models.FloatField(blank=True, null=True, verbose_name='划线价')
     player_count = models.IntegerField(default=1, verbose_name='默认人数')
@@ -153,6 +157,9 @@ class Package(models.Model):
         verbose_name_plural = '商品列表'
         ordering = ['sort_order', 'id']
         constraints = [
+            models.CheckConstraint(check=~Q(selling_mode='staff_custom_internal') | Q(is_active=False,owner_player__isnull=True,package_family__isnull=True,group__isnull=False,is_custom=False,base_price=0),name='staff_custom_carrier_isolated'),
+            models.UniqueConstraint(fields=['group','product_type','requires_escort_qualification'],condition=Q(selling_mode='staff_custom_internal'),name='staff_custom_carrier_unique'),
+            models.CheckConstraint(check=Q(commission_rate__gte=0, commission_rate__lte=100), name='package_commission_0_100'),
             models.UniqueConstraint(
                 fields=['package_family', 'player_count'],
                 condition=Q(package_family__isnull=False),
@@ -293,6 +300,7 @@ class PackageSpec(models.Model):
     name = models.CharField(max_length=120, verbose_name='规格名称')
     short_name = models.CharField(max_length=60, blank=True, null=True, verbose_name='规格简称')
     display_name = models.CharField(max_length=60, blank=True, null=True, verbose_name='规格展示名')
+    commission_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('25.00'), validators=[MinValueValidator(Decimal('0')), MaxValueValidator(Decimal('100'))], verbose_name='普通规格抽成(%)', help_text='普通非护航商品按本规格抽成；下单冻结，不随接单人等级改变。')
     price = models.FloatField(verbose_name='规格价格')
     original_price = models.FloatField(blank=True, null=True, verbose_name='规格划线价')
     description = models.CharField(max_length=300, blank=True, null=True, verbose_name='规格说明')
@@ -315,6 +323,7 @@ class PackageSpec(models.Model):
         verbose_name = '商品规格'
         verbose_name_plural = '商品规格列表'
         ordering = ['sort_order', 'id']
+        constraints = [models.CheckConstraint(check=Q(commission_rate__gte=0, commission_rate__lte=100), name='spec_commission_0_100')]
 
     def __str__(self):
         return f'{self.package.name} - {self.name}'
@@ -379,7 +388,7 @@ class PlayerOfferQuerySet(models.QuerySet):
     def available(self):
         """可展示给指定流程的分配，不把陪玩师在线状态混入商品配置。"""
         return self.active().filter(
-            player__status='approved', player__is_archived=False,
+            player__status='approved',
             player__can_be_designated=True,
         )
 

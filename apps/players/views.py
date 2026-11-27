@@ -13,7 +13,7 @@ from rest_framework.response import Response
 
 from apps.accounts.models import ClientProfile
 from apps.catalog.models import PlayerType
-from apps.common.permissions import IsApprovedPlayer, current_player
+from apps.common.permissions import IsPlayerHistory, IsApprovedPlayer, current_player
 from apps.common.tokens import generate_session_token
 from apps.orders.models import Order, Rating
 from apps.orders.serializers import AvailableOrderSerializer, OrderActionSerializer, OrderKookRoomSerializer, PlayerOrderDetailSerializer, PlayerOrderListSerializer
@@ -94,7 +94,7 @@ def login(request):
 
 
 @api_view(['POST'])
-@permission_classes([IsApprovedPlayer])
+@permission_classes([IsPlayerHistory])
 def logout(request):
     player = current_player(request.user)
     player.is_online = False
@@ -122,7 +122,7 @@ def update_online_status(request):
 
 
 @api_view(['GET'])
-@permission_classes([IsApprovedPlayer])
+@permission_classes([IsPlayerHistory])
 def me(request):
     return Response(PlayerSerializer(current_player(request.user)).data)
 
@@ -191,7 +191,7 @@ def player_ratings(request, player_id):
 
 
 @api_view(['GET'])
-@permission_classes([IsApprovedPlayer])
+@permission_classes([IsPlayerHistory])
 def my_ratings(request):
     return Response(build_player_ratings_payload(current_player(request.user)))
 
@@ -258,12 +258,16 @@ def apply(request):
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def apply_status(request):
+    from apps.accounts.player_eligibility import effective_player
     application = PlayerApplication.objects.filter(user=request.user).order_by('-submitted_at').first()
     profile = getattr(request.user, 'client_profile', None)
     return Response({
-        'player_status': profile.player_status if profile else 'none',
+        'player_status': effective_player(profile)['state'] if profile else 'none',
+        'effective_player': effective_player(profile) if profile else {'state': 'none', 'eligible': False, 'removed': False, 'player_id': None, 'removal_operation_id': None},
+        'player_removed': bool(profile and profile.player_removed),
+        'historical_player': PlayerSerializer(getattr(request.user, 'player_profile', None)).data if profile and profile.player_removal_review_after and not effective_player(profile)['eligible'] and hasattr(request.user, 'player_profile') else None,
         'application': PlayerApplicationSerializer(application).data if application else None,
-        'player': PlayerSerializer(getattr(request.user, 'player_profile', None)).data if hasattr(request.user, 'player_profile') else None,
+        'player': PlayerSerializer(getattr(request.user, 'player_profile', None)).data if profile and effective_player(profile)['eligible'] else None,
     })
 
 
@@ -293,7 +297,7 @@ def grab(request):
 
 
 @api_view(['GET'])
-@permission_classes([IsApprovedPlayer])
+@permission_classes([IsPlayerHistory])
 def my_orders(request):
     player = current_player(request.user)
     orders = Order.objects.filter(order_players__player=player).select_related('package', 'addon').order_by('-order_players__grab_time')
@@ -301,7 +305,7 @@ def my_orders(request):
 
 
 @api_view(['GET'])
-@permission_classes([IsApprovedPlayer])
+@permission_classes([IsPlayerHistory])
 def order_detail(request, order_no):
     player = current_player(request.user)
     order = Order.objects.filter(order_no=order_no).select_related('package', 'addon').prefetch_related('order_players__player__player_type').first()
@@ -313,7 +317,7 @@ def order_detail(request, order_no):
 
 
 @api_view(['POST'])
-@permission_classes([IsApprovedPlayer])
+@permission_classes([IsPlayerHistory])
 def set_kook_room(request, order_no):
     player = current_player(request.user)
     order = Order.objects.filter(order_no=order_no).first()
@@ -340,7 +344,7 @@ def set_kook_room(request, order_no):
 
 
 @api_view(['POST'])
-@permission_classes([IsApprovedPlayer])
+@permission_classes([IsPlayerHistory])
 def start_timer_view(request):
     serializer = OrderActionSerializer(data=request.data)
     serializer.is_valid(raise_exception=True)
@@ -354,7 +358,7 @@ def start_timer_view(request):
 
 
 @api_view(['POST'])
-@permission_classes([IsApprovedPlayer])
+@permission_classes([IsPlayerHistory])
 def complete(request):
     serializer = OrderActionSerializer(data=request.data)
     serializer.is_valid(raise_exception=True)
@@ -368,7 +372,7 @@ def complete(request):
 
 
 @api_view(['POST'])
-@permission_classes([IsApprovedPlayer])
+@permission_classes([IsPlayerHistory])
 def pause(request, order_no):
     player = current_player(request.user)
     order = Order.objects.filter(order_no=order_no).first()
@@ -388,7 +392,7 @@ def list(request):
         order_players__player=OuterRef('pk'),
         status=Order.STATUS_IN_PROGRESS,
     )
-    queryset = Player.objects.filter(is_archived=False, status=Player.STATUS_APPROVED).select_related(
+    queryset = Player.objects.filter(status=Player.STATUS_APPROVED).select_related(
         'player_type', 'user', 'user__client_profile',
     ).annotate(
         has_active_order=Exists(active_orders),
@@ -455,7 +459,7 @@ def list(request):
 
 
 @api_view(['POST'])
-@permission_classes([IsApprovedPlayer])
+@permission_classes([IsPlayerHistory])
 def resume(request, order_no):
     player = current_player(request.user)
     order = Order.objects.filter(order_no=order_no).first()
