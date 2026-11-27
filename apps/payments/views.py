@@ -241,6 +241,8 @@ def create_wechat_virtual(request):
         raise ValidationError({'detail': 'iOS 端请先在钱包充值（1元=7钻石），再使用余额支付本订单'})
     try:
         order = ensure_payment_window_open(order_no, request.user)
+        if order.paid or order.status != Order.STATUS_PENDING_PAYMENT:
+            raise ValidationError({'code': 'ORDER_NOT_ELIGIBLE', 'detail': '当前订单已不能继续支付，请刷新订单'})
         reconcile_closed_virtual_payment(order_no, request.user)
         legacy_paying = Payment.objects.filter(
             order=order,
@@ -281,6 +283,9 @@ def finalize_checkout_coin(request, recharge_no):
     if not recharge:
         raise ValidationError({'detail': '订单充值单不存在'})
     order_no = str(dict(recharge.notify_payload or {}).get('checkout_order_no') or '')
+    from apps.orders.checkout_confirmation import recharge_checkout_state
+    if recharge_checkout_state(recharge).get('checkout_cancel_requested'):
+        return Response(coin_recharge_payload(recharge))
     from apps.wallet.order_spend import query_existing
     durable = query_existing(order_no, request.user, include_prepared=False)
     if durable is not None:
@@ -319,6 +324,11 @@ def finalize_checkout_coin(request, recharge_no):
             order_no=order_no,
             payment_no=recharge_no,
         )
+    recharge.refresh_from_db()
+    cancelled = recharge_checkout_state(recharge)
+    if cancelled.get('checkout_cancel_requested'):
+        result['payment_status'] = result.get('status')
+        result.update(cancelled)
     result['order_status'] = Order.objects.filter(order_no=order_no).values_list('status', flat=True).first()
     return Response(result)
 

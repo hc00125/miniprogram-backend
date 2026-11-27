@@ -60,6 +60,12 @@ class CoinRechargeTests(TestCase):
         self.assertNotIn('goodsPrice', sign_data)
 
     def test_order_checkout_relation_is_persisted_in_indexed_field(self):
+        from apps.catalog.models import Package
+        from apps.orders.models import Order
+        Order.objects.create(order_no='ORDER-CHECKOUT-001', boss_user=self.user,
+            package=Package.objects.create(name='checkout index fixture', base_price=6),
+            required_players=1, total_amount=6, total_price_per_hour=6,
+            status=Order.STATUS_PENDING_PAYMENT)
         with patch(
             'apps.wallet.coin_recharge.exchange_code_for_session',
             return_value=(self.profile.openid, 'session-key'),

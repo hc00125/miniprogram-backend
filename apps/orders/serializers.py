@@ -118,7 +118,7 @@ class OrderPricingLineSerializer(serializers.ModelSerializer):
 
 class OrderPlayerSerializer(serializers.ModelSerializer):
     id = serializers.IntegerField(source='player.id')
-    name = serializers.CharField(source='player.display_name')
+    name = serializers.CharField(source='player.name')
     type_name = serializers.CharField(source='player.player_type.name')
     avatar_url = serializers.SerializerMethodField()
     room_join_status = serializers.SerializerMethodField()
@@ -214,13 +214,9 @@ def renewal_snapshot(obj):
     return cached
 
 
-class RenewalFieldsMixin(serializers.ModelSerializer):
-    def to_representation(self, obj):
-        data = super().to_representation(obj)
-        if 'target_player_name_snapshot' in data and obj.target_player_id and obj.target_player.is_archived:
-            data['target_player_name_snapshot'] = (obj.target_player_name_snapshot or obj.target_player.archived_name or obj.target_player.name) + '（已离开）'
-        return data
+from .custom_read import CustomOrderReadMixin
 
+class RenewalFieldsMixin(CustomOrderReadMixin, serializers.ModelSerializer):
     parent_order_no = serializers.CharField(source='parent_order.order_no', read_only=True, allow_null=True)
     renewal_count = serializers.SerializerMethodField()
     renewal_booked_hours = serializers.SerializerMethodField()
@@ -270,7 +266,15 @@ class SurchargeFieldsMixin(serializers.ModelSerializer):
         return checkout_data(obj)
 
 
-class BossOrderDetailSerializer(SurchargeFieldsMixin, RenewalFieldsMixin):
+class CheckoutConfirmationFieldsMixin(serializers.ModelSerializer):
+    checkout_payment = serializers.SerializerMethodField()
+
+    def get_checkout_payment(self, obj):
+        from .checkout_confirmation import checkout_payment_payload
+        return checkout_payment_payload(obj)
+
+
+class BossOrderDetailSerializer(CheckoutConfirmationFieldsMixin, SurchargeFieldsMixin, RenewalFieldsMixin):
     package_name = serializers.SerializerMethodField()
     addon_name = serializers.CharField(source='addon.name', allow_null=True)
     target_player_id = serializers.IntegerField(read_only=True, allow_null=True)
@@ -293,7 +297,7 @@ class BossOrderDetailSerializer(SurchargeFieldsMixin, RenewalFieldsMixin):
             'fulfillment_mode', 'target_player_id', 'target_player_name_snapshot',
             'order_type', 'parent_order_no', 'renewal_index', 'renewal_count', 'renewal_booked_hours',
             'renewal_paid_amount', 'total_booked_hours', 'pending_renewal_order_no', 'can_renew', 'renewals',
-            'surcharge', 'checkout',
+            'surcharge', 'checkout', 'checkout_payment',
         ]
 
     def get_package_name(self, obj):
@@ -321,7 +325,7 @@ class BossOrderDetailSerializer(SurchargeFieldsMixin, RenewalFieldsMixin):
         ]
 
 
-class BossOrderListSerializer(RenewalFieldsMixin):
+class BossOrderListSerializer(CheckoutConfirmationFieldsMixin, RenewalFieldsMixin):
     package_name = serializers.SerializerMethodField()
     item_count = serializers.SerializerMethodField()
 
@@ -332,7 +336,7 @@ class BossOrderListSerializer(RenewalFieldsMixin):
             'total_amount', 'paid', 'created_at', 'kook_room_number', 'order_type',
             'fulfillment_mode', 'target_player_name_snapshot',
             'renewal_count', 'renewal_booked_hours', 'renewal_paid_amount', 'total_booked_hours',
-            'pending_renewal_order_no', 'can_renew',
+            'pending_renewal_order_no', 'can_renew', 'checkout_payment',
         ]
 
     def get_package_name(self, obj):
@@ -345,7 +349,8 @@ class BossOrderListSerializer(RenewalFieldsMixin):
         return obj.items.count() if hasattr(obj, 'items') else 1
 
 
-class AvailableOrderSerializer(serializers.ModelSerializer):
+class AvailableOrderSerializer(CustomOrderReadMixin, serializers.ModelSerializer):
+    custom_player_reader=True
     surcharge = serializers.SerializerMethodField()
 
     def get_surcharge(self, obj):
@@ -389,6 +394,7 @@ class AvailableOrderSerializer(serializers.ModelSerializer):
 
 
 class PlayerOrderListSerializer(RenewalFieldsMixin):
+    custom_player_reader=True
     package_name = serializers.SerializerMethodField()
     addon_name = serializers.CharField(source='addon.name', allow_null=True)
     grab_time = serializers.SerializerMethodField()
@@ -444,6 +450,7 @@ class PlayerOrderListSerializer(RenewalFieldsMixin):
 
 
 class PlayerOrderDetailSerializer(BossOrderDetailSerializer):
+    custom_player_reader=True
     boss_name = serializers.SerializerMethodField()
 
     class Meta(BossOrderDetailSerializer.Meta):

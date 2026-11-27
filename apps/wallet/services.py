@@ -412,7 +412,11 @@ def mark_recharge_paid(recharge, third_trade_no='', payload=None):
     recharge.status = RechargeOrder.STATUS_PAID
     recharge.third_trade_no = third_trade_no or recharge.third_trade_no
     if payload is not None:
-        recharge.notify_payload = payload
+        from apps.orders.checkout_confirmation import CANCELLATION_KEY
+        current_cancel = dict(recharge.notify_payload or {}).get(CANCELLATION_KEY)
+        recharge.notify_payload = dict(payload)
+        if current_cancel:
+            recharge.notify_payload[CANCELLATION_KEY] = current_cancel
     recharge.paid_at = paid_at
     recharge.save(update_fields=[
         'status',
@@ -445,7 +449,29 @@ def credit_recharge(recharge):
 
     recharge.credited_at = timezone.now()
     recharge.status = RechargeOrder.STATUS_CREDITED
-    recharge.save(update_fields=['credited_at', 'status', 'updated_at'])
+    from apps.orders.checkout_confirmation import CANCELLATION_KEY
+    stored = dict(recharge.notify_payload or {})
+    checkout_no = recharge.checkout_order_no or stored.get('checkout_order_no')
+    if checkout_no and not stored.get(CANCELLATION_KEY):
+        from apps.orders.models import Order
+        cancelled = Order.objects.filter(order_no=checkout_no, boss_user_id=recharge.profile.user_id,
+            status=Order.STATUS_CANCELLED).first()
+        if cancelled:
+            stored[CANCELLATION_KEY] = {'origin': 'cancelled_order',
+                'requested_at': (cancelled.canceled_at or recharge.credited_at).isoformat(),
+                'reason': cancelled.cancel_reason or '业务订单已取消'}
+    if stored.get(CANCELLATION_KEY):
+        stored[CANCELLATION_KEY] = {**stored[CANCELLATION_KEY],
+            'status': 'paid_review', 'checked_at': recharge.credited_at.isoformat()}
+        recharge.notify_payload = stored
+    recharge.save(update_fields=['credited_at', 'status', 'notify_payload', 'updated_at'])
+    if stored.get(CANCELLATION_KEY) and checkout_no:
+        from apps.orders.models import Order
+        from apps.orders.checkout_confirmation import finish_requested_cancellation
+        order_id = Order.objects.filter(order_no=checkout_no, boss_user_id=recharge.profile.user_id).values_list('pk', flat=True).first()
+        if order_id:
+            # Release recharge/wallet locks before taking the parent order.
+            transaction.on_commit(lambda: finish_requested_cancellation(order_id))
     return recharge
 
 

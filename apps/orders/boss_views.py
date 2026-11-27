@@ -1,6 +1,6 @@
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Exists, OuterRef, Prefetch, F
+from django.db.models import Exists, OuterRef, Prefetch, F, Q
 from django.utils import timezone
 from .kook_notifications import order_event_boundary
 from rest_framework import status
@@ -126,7 +126,7 @@ def online_players(request):
         status=Order.STATUS_IN_PROGRESS,
         order_type=Order.ORDER_TYPE_NORMAL,
     )
-    players = Player.objects.filter(is_online=True, is_archived=False).select_related('player_type').annotate(
+    players = Player.objects.filter(is_online=True).select_related('player_type').annotate(
         has_active_order=Exists(active_orders),
     )
     result = []
@@ -250,9 +250,35 @@ def my_orders(request):
 
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
+def cancel_order(request, order_no):
+    order = Order.objects.filter(order_no=order_no).first()
+    if order is None:
+        return Response({'detail': '订单不存在'}, status=404)
+    if not can_access_order(order, request.user):
+        return forbidden_response()
+    from .checkout_confirmation import linked_recharges, request_checkout_cancellation, CANCELLATION_KEY
+    from .surcharge_models import OrderSurcharge
+    linked = linked_recharges(order)
+    requested = linked.filter(notify_payload__has_key=CANCELLATION_KEY).exists()
+    unpaid_checkout = (not order.paid and order.status in (Order.STATUS_WAITING, Order.STATUS_PENDING_PAYMENT)
+        and not order.surcharge_guarded and order.source != Order.SOURCE_STAFF)
+    protected_surcharge = OrderSurcharge.objects.filter(order=order).filter(
+        Q(status__in=('processing', 'unknown')) |
+        Q(status__in=('paid', 'partially_refunded'), amount_diamonds__gt=F('refunded_diamonds'))
+    ).exists()
+    if (requested or unpaid_checkout) and not protected_surcharge and linked.exists():
+        result = request_checkout_cancellation(order, request.user, request.data.get('reason') or '')
+        if result:
+            order.refresh_from_db()
+            return Response({'message': result['detail'], 'order_no': order_no,
+                'status': order.status, 'checkout_payment': result},
+                status=202 if result['status'] == 'cancel_pending' else 200)
+    return _cancel_order_locked(request, order_no)
+
+
 @order_event_boundary
 @transaction.atomic
-def cancel_order(request, order_no):
+def _cancel_order_locked(request, order_no):
     # Funds safety never depends on notification settings. Lock parent first,
     # matching surcharge prepare and lineup writers, before touching payments.
     order = Order.objects.select_for_update().filter(order_no=order_no).first()

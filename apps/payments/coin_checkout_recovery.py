@@ -28,6 +28,15 @@ from .views import (
 @permission_classes([IsAuthenticated])
 def query_wechat_virtual_by_order_indexed(request, order_no):
     """Recover an interrupted checkout from its durable order/recharge link."""
+    from apps.orders.models import Order
+    from apps.orders.checkout_confirmation import linked_recharges, CANCELLATION_KEY, refresh_requested_cancellation
+    order = Order.objects.filter(order_no=order_no, boss_user=request.user).first()
+    if order and linked_recharges(order).filter(notify_payload__has_key=CANCELLATION_KEY).exists():
+        from apps.wallet.order_spend import recover_order
+        recover_order(order)  # Recover an existing debit only; never dispatch.
+        refresh_requested_cancellation(order)
+        recharge = linked_recharges(order).last()
+        return Response({'found': True, **coin_recharge_payload(recharge)})
     from apps.wallet.order_spend import query_existing
     durable = query_existing(order_no, request.user)
     if durable is not None:

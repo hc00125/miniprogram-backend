@@ -291,7 +291,10 @@ def create_coin_recharge(user, amount_yuan, code, platform, checkout_order_no=''
             })
 
     if settings.ENABLE_MOCK_PAYMENT and not settings.WECHAT_VIRTUALPAY_ENABLED:
-        return _create_mock_recharge(profile, amount, platform, checkout_order_no)
+        with transaction.atomic():
+            from apps.orders.checkout_confirmation import lock_checkout_for_recharge
+            lock_checkout_for_recharge(profile, checkout_order_no)
+            return _create_mock_recharge(profile, amount, platform, checkout_order_no)
 
     env = validate_configuration()
     if platform == 'ios' and env != 0:
@@ -317,7 +320,10 @@ def create_coin_recharge(user, amount_yuan, code, platform, checkout_order_no=''
     if existing:
         stored_platform = normalize_platform(dict(existing.notify_payload or {}).get('client_platform'))
         if stored_platform == platform and (not existing.expires_at or existing.expires_at > now):
-            return existing, _build_coin_payment_payload(existing, env, session_key)
+            with transaction.atomic():
+                from apps.orders.checkout_confirmation import lock_checkout_for_recharge
+                lock_checkout_for_recharge(profile, checkout_order_no)
+                return existing, _build_coin_payment_payload(existing, env, session_key)
         if existing.expires_at and existing.expires_at <= now:
             # query_coin_recharge raises on an unknown/network state, so this
             # block can only close after a successful query proved it unpaid.
@@ -342,6 +348,14 @@ def create_coin_recharge(user, amount_yuan, code, platform, checkout_order_no=''
         **_fee_payload(amount, platform),
     }
     with transaction.atomic():
+        from apps.orders.checkout_confirmation import lock_checkout_for_recharge
+        order = lock_checkout_for_recharge(profile, checkout_order_no)
+        if order:
+            # Concurrent create requests serialize on the same parent. Reuse
+            # the original cashier instead of creating a second cash purchase.
+            latest = latest_checkout_coin_recharge(profile, checkout_order_no)
+            if latest and latest.status == 'paying' and latest.expires_at and latest.expires_at > now:
+                return latest, _build_coin_payment_payload(latest, env, session_key)
         recharge = RechargeOrder.objects.create(
             recharge_no=generate_recharge_no(),
             profile=profile,
@@ -373,7 +387,8 @@ def query_coin_recharge(recharge_no, user):
         return legacy_query_recharge(recharge_no, user)
 
     if recharge.status == RechargeOrder.STATUS_CREDITED:
-        return recharge
+        from apps.orders.checkout_confirmation import after_checkout_cash_query
+        return after_checkout_cash_query(recharge)
     if recharge.channel == RechargeOrder.CHANNEL_MOCK:
         return recharge
 
@@ -393,6 +408,9 @@ def query_coin_recharge(recharge_no, user):
         expected_fen = amount_to_cents(recharge.amount)
         payload = dict(recharge.notify_payload or {})
         payload['query_order'] = order_data
+        from apps.orders.checkout_confirmation import CANCELLATION_KEY
+        if payload.get(CANCELLATION_KEY):
+            payload[CANCELLATION_KEY] = {**payload[CANCELLATION_KEY], 'cash_query_status': 'confirmed'}
         recharge.notify_payload = payload
         recharge.third_trade_no = (
             order_data.get('wx_order_id')
@@ -410,7 +428,8 @@ def query_coin_recharge(recharge_no, user):
                 payload,
             )
 
-    return recharge
+    from apps.orders.checkout_confirmation import after_checkout_cash_query
+    return after_checkout_cash_query(recharge)
 
 
 def reconcile_coin_recharge_order(recharge):
@@ -487,4 +506,7 @@ def coin_recharge_payload(recharge):
         wallet = getattr(recharge.profile, 'wallet', None)
         if wallet is not None:
             payload['balance_diamonds'] = format_diamonds(wallet.balance)
+    if checkout_order_no:
+        from apps.orders.checkout_confirmation import recharge_checkout_state
+        payload.update(recharge_checkout_state(recharge))
     return payload
