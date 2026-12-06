@@ -40,7 +40,8 @@ systemctl start postgresql
 
 ```bash
 su - postgres
-psql -c "CREATE USER miniprogram_user WITH PASSWORD 'PgMigrate2024!';"
+# 交互式设置密码，避免在 shell 命令和文档中写入真实密码
+createuser --pwprompt miniprogram_user
 psql -c "CREATE DATABASE miniprogram_db OWNER miniprogram_user;"
 psql -c "ALTER USER miniprogram_user CREATEDB;"
 psql -c "GRANT ALL PRIVILEGES ON DATABASE miniprogram_db TO miniprogram_user;"
@@ -92,10 +93,10 @@ else:
 ### 2. .env
 
 ```bash
-DATABASE_URL=postgres://miniprogram_user:PgMigrate2024%21@127.0.0.1:5432/miniprogram_db
+DATABASE_URL=postgres://miniprogram_user:YOUR_URL_ENCODED_PASSWORD@127.0.0.1:5432/miniprogram_db
 ```
 
-> ⚠️ 密码中特殊字符需 URL 编码，如 `!` → `%21`
+> ⚠️ `YOUR_URL_ENCODED_PASSWORD` 为占位符，请仅在服务器本地 `.env` 中替换为实际密码（特殊字符须 URL 编码，如 `!` → `%21`）。不要提交 `.env` 或真实连接串。
 
 ### 3. 安装 Python 驱动
 
@@ -205,7 +206,7 @@ psql -h 127.0.0.1 -U miniprogram_user -d miniprogram_db -c "ANALYZE;"
 
 ## 八、注意事项
 
-1. **密码安全：** `.env` 中的数据库密码已在本文档中记录，请不要外泄
+1. **密码安全：** 真实数据库密码仅保存在服务器的受限 `.env` 文件或密钥管理系统中，不得写入文档、日志或 Git 仓库。若曾公开提交真实密码，应立即轮换密码、更新应用配置并检查 Git 历史中的泄露记录。
 2. **SQLite 备份：** 保留 `db.sqlite3.backup` 至少一个月
 3. **外键约束：** PostgreSQL 比 SQLite 更严格，如果添加表时遇到约束错误，检查外键数据完整性
 4. **序列问题：** `loaddata` 后 PostgreSQL 序列可能不正确，Django 的 `loaddata` 会自动处理，无需手动干预
