@@ -228,7 +228,9 @@ class CommissionHelpMixin:
     def formfield_for_dbfield(self, db_field, request, **kwargs):
         field = super().formfield_for_dbfield(db_field, request, **kwargs)
         if field is not None and db_field.name == 'commission_rate':
-            field.help_text = (field.help_text or '') + ' 仅影响新订单，旧订单不会自动重算。'
+            field.label = '规格抽成(%)' if db_field.model is PackageSpec else '商品抽成(%)'
+            field.help_text = ('适用于所有商城商品；有规格按规格配置，无规格按商品配置。'
+                '未配置时按25%，明确设置0%有效。下单时冻结；仅影响新订单，旧订单不会自动重算。')
         return field
 
 

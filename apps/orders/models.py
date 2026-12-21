@@ -195,7 +195,7 @@ class Order(models.Model):
                 raise ValidationError('内部载体只能用于带冻结购买合同的已实收客服定制订单')
             if self.staff_custom_snapshot and not internal:
                 raise ValidationError('客服定制合同不能冒用商城商品作为成交来源')
-        from apps.earnings.commission_policy import PRODUCT_POLICY, POLICY, freeze_order_purchase
+        from apps.earnings.commission_policy import PRODUCT_POLICY, freeze_order_purchase
         old = type(self).objects.filter(pk=self.pk).values('commission_policy', 'commission_rate_snapshot', 'commission_sources_snapshot').first() if self.pk else None
         if old is not None:
             self.commission_policy = old['commission_policy']
@@ -212,13 +212,10 @@ class Order(models.Model):
                 from django.core.exceptions import ValidationError
                 raise ValidationError('定制购买合同缺少冻结抽成来源')
         elif self.commission_policy == PRODUCT_POLICY:
-            if self.package.product_type == 'normal' and not self.package.requires_escort_qualification:
-                if self.commission_rate_snapshot is None and not self.commission_sources_snapshot:
-                    from apps.catalog.models import PackageSpec
-                    spec = PackageSpec.objects.get(pk=self.spec_id, package_id=self.package_id) if self.spec_id else None
-                    freeze_order_purchase(self, spec)
-            else:
-                self.commission_policy = POLICY
+            if self.commission_rate_snapshot is None and not self.commission_sources_snapshot:
+                from apps.catalog.models import PackageSpec
+                spec = PackageSpec.objects.get(pk=self.spec_id, package_id=self.package_id) if self.spec_id else None
+                freeze_order_purchase(self, spec)
         super().save(*args, **kwargs)
 
     def __str__(self):

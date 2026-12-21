@@ -259,7 +259,7 @@ def create_order(validated_data, user=None, allow_existing_active=False, _defer_
     if customer is None and getattr(user, 'is_authenticated', False):
         customer = Customer.objects.filter(user_id=user.pk).first()
     commission = {}
-    if len(order_items) > 1 and package.product_type == 'normal' and not package.requires_escort_qualification:
+    if len(order_items) > 1:
         from apps.earnings.commission_policy import source_snapshot, common_rate
         sources = [source_snapshot(item['package'], item['spec'], kind='revenue', amount=str(item['amount'])) for item in order_items]
         commission['commission_sources_snapshot'] = sources

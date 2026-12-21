@@ -1,4 +1,4 @@
-"""Approved ordinary-service commission. No gift/patronage/surcharge callers."""
+"""Purchased catalog commission. No gift/patronage/surcharge callers."""
 from decimal import Decimal
 
 POLICY = 'standard25-mini16-v1'
@@ -7,7 +7,8 @@ SNAPSHOT_POLICIES = (POLICY, PRODUCT_POLICY)
 
 
 def purchase_rate(package, spec=None):
-    return Decimal(str((spec if spec is not None else package).commission_rate))
+    rate = (spec if spec is not None else package).commission_rate
+    return Decimal('25.00') if rate is None or rate == '' else Decimal(str(rate))
 
 # Stable catalog IDs: 技术陪=2, 娱乐陪=10. Display-name edits must not
 # change financial policy; other IDs never inherit the mini discount by name.
